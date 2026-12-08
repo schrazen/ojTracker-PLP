@@ -1,0 +1,158 @@
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import '../../domain/models/attendance_entry.dart';
+import '../../domain/models/holiday_entry.dart';
+import '../../domain/models/weekly_progress_entry.dart';
+
+/// Local SQLite database wrapper for 100% offline attendance, progress, and
+/// custom holiday persistence.
+class DatabaseService {
+  static const _dbName = 'ojt_tracker.db';
+  static const _dbVersion = 2;
+
+  static const _attendanceTable = 'attendance_entries';
+  static const _progressTable = 'weekly_progress_entries';
+  static const _holidaysTable = 'custom_holidays';
+
+  Database? _db;
+
+  Future<Database> get database async {
+    if (_db != null) return _db!;
+    final dbPath = await getDatabasesPath();
+    final fullPath = p.join(dbPath, _dbName);
+    _db = await openDatabase(
+      fullPath,
+      version: _dbVersion,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE $_attendanceTable (
+            date_key TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            time_in_minutes INTEGER,
+            time_out_minutes INTEGER,
+            manual_hours_override REAL,
+            planned_ot_minutes INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT ''
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE $_progressTable (
+            date_key TEXT PRIMARY KEY,
+            duties_json TEXT NOT NULL,
+            problems_json TEXT NOT NULL,
+            remarks TEXT NOT NULL DEFAULT ''
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE $_holidaysTable (
+            date_key TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            is_special INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            'ALTER TABLE $_attendanceTable ADD COLUMN planned_ot_minutes INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+      },
+    );
+    return _db!;
+  }
+
+  Future<Map<String, AttendanceEntry>> loadAllAttendance() async {
+    final db = await database;
+    final rows = await db.query(_attendanceTable);
+    final result = <String, AttendanceEntry>{};
+    for (final row in rows) {
+      final entry = AttendanceEntry.fromMap(row);
+      result[entry.dateKey] = entry;
+    }
+    return result;
+  }
+
+  Future<void> upsertAttendance(AttendanceEntry entry) async {
+    final db = await database;
+    await db.insert(
+      _attendanceTable,
+      entry.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteAttendance(String dateKey) async {
+    final db = await database;
+    await db.delete(
+      _attendanceTable,
+      where: 'date_key = ?',
+      whereArgs: <Object?>[dateKey],
+    );
+  }
+
+  Future<Map<String, WeeklyProgressEntry>> loadAllProgress() async {
+    final db = await database;
+    final rows = await db.query(_progressTable);
+    final result = <String, WeeklyProgressEntry>{};
+    for (final row in rows) {
+      final entry = WeeklyProgressEntry.fromMap(row);
+      result[entry.dateKey] = entry;
+    }
+    return result;
+  }
+
+  Future<void> upsertProgress(WeeklyProgressEntry entry) async {
+    final db = await database;
+    if (entry.isEmpty) {
+      await deleteProgress(entry.dateKey);
+      return;
+    }
+    await db.insert(
+      _progressTable,
+      entry.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteProgress(String dateKey) async {
+    final db = await database;
+    await db.delete(
+      _progressTable,
+      where: 'date_key = ?',
+      whereArgs: <Object?>[dateKey],
+    );
+  }
+
+  Future<Map<String, HolidayEntry>> loadCustomHolidays() async {
+    final db = await database;
+    final rows = await db.query(_holidaysTable);
+    final result = <String, HolidayEntry>{};
+    for (final row in rows) {
+      final entry = HolidayEntry.fromCustomMap(row);
+      result[entry.dateKey] = entry;
+    }
+    return result;
+  }
+
+  Future<void> upsertCustomHoliday(HolidayEntry entry) async {
+    final db = await database;
+    await db.insert(
+      _holidaysTable,
+      entry.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteCustomHoliday(String dateKey) async {
+    final db = await database;
+    await db.delete(
+      _holidaysTable,
+      where: 'date_key = ?',
+      whereArgs: <Object?>[dateKey],
+    );
+  }
+}

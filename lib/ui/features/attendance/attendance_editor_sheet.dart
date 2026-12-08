@@ -1,0 +1,247 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../../../domain/models/attendance_entry.dart';
+import '../../../domain/models/holiday_entry.dart';
+import '../../../domain/services/hours_calculator.dart';
+import '../../../domain/services/ph_holiday_calendar.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/minimal_components.dart';
+import '../../view_models/ojt_view_model.dart';
+
+/// Shared bottom-sheet modal to edit Time-In, Time-Out, Status, or manual
+/// decimal hours override for any date.
+Future<void> showAttendanceEditorSheet({
+  required BuildContext context,
+  required OjtViewModel viewModel,
+  required DateTime date,
+  HolidayEntry? detectedHoliday,
+}) async {
+  final dateKey = PhHolidayCalendar.toDateKey(date);
+  final existing = viewModel.attendanceMap[dateKey];
+  final palette = context.palette;
+
+  AttendanceStatus status = existing?.status ??
+      (detectedHoliday != null
+          ? AttendanceStatus.holiday
+          : AttendanceStatus.present);
+  int? timeIn = existing?.timeInMinutes;
+  int? timeOut = existing?.timeOutMinutes;
+  final overrideController = TextEditingController(
+    text: existing?.manualHoursOverride?.toStringAsFixed(2) ?? '',
+  );
+  final noteController = TextEditingController(text: existing?.note ?? '');
+
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: palette.background,
+    builder: (ctx) {
+      final p = ctx.palette;
+      return StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> pickTime(bool isStart) async {
+            final current = isStart ? timeIn : timeOut;
+            final initial = current != null
+                ? TimeOfDay(hour: current ~/ 60, minute: current % 60)
+                : (isStart
+                    ? const TimeOfDay(hour: 8, minute: 0)
+                    : const TimeOfDay(hour: 17, minute: 0));
+            final picked = await showTimePicker(
+              context: ctx,
+              initialTime: initial,
+            );
+            if (picked != null) {
+              setSheetState(() {
+                final mins = picked.hour * 60 + picked.minute;
+                if (isStart) {
+                  timeIn = mins;
+                } else {
+                  timeOut = mins;
+                }
+              });
+            }
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 24,
+              right: 24,
+              top: 24,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const MinimalCardLabel('LOG ATTENDANCE'),
+                  const SizedBox(height: 6),
+                  Text(
+                    DateFormat('EEEE, MMM d, yyyy').format(date),
+                    style: TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: p.primaryText,
+                    ),
+                  ),
+                  if (detectedHoliday != null) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Calendar Holiday: ${detectedHoliday.name}',
+                      style: TextStyle(
+                        fontFamily: 'PlusJakartaSans',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.accentDark,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: AttendanceStatus.values.map((s) {
+                      final selected = status == s;
+                      return GestureDetector(
+                        onTap: () => setSheetState(() => status = s),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? p.primaryText
+                                : p.surfaceSecondary,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: selected ? p.primaryText : p.border,
+                            ),
+                          ),
+                          child: Text(
+                            s.label,
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color:
+                                  selected ? p.onPrimaryPill : p.primaryText,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  if (status == AttendanceStatus.present) ...<Widget>[
+                    const SizedBox(height: 16),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => pickTime(true),
+                            icon: const Icon(Icons.login_rounded, size: 18),
+                            label: Text(
+                              timeIn != null
+                                  ? 'In: ${HoursCalculator.formatTimeWithPeriod(timeIn)}'
+                                  : 'Set Time-In',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => pickTime(false),
+                            icon: const Icon(Icons.logout_rounded, size: 18),
+                            label: Text(
+                              timeOut != null
+                                  ? 'Out: ${HoursCalculator.formatTimeWithPeriod(timeOut)}'
+                                  : 'Set Time-Out',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: overrideController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Manual Hours Override (optional)',
+                        hintText: 'Leave blank to auto-calculate',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteController,
+                    decoration: const InputDecoration(
+                      labelText: 'Note (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: <Widget>[
+                      if (existing != null)
+                        TextButton(
+                          onPressed: () async {
+                            await viewModel.deleteAttendance(dateKey);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          child: const Text('Clear'),
+                        ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () async {
+                          final rawOverride = overrideController.text.trim();
+                          final parsedOverride = rawOverride.isEmpty
+                              ? null
+                              : double.tryParse(rawOverride);
+                          await viewModel.saveAttendance(
+                            AttendanceEntry(
+                              dateKey: dateKey,
+                              status: status,
+                              timeInMinutes: status == AttendanceStatus.present
+                                  ? timeIn
+                                  : null,
+                              timeOutMinutes: status == AttendanceStatus.present
+                                  ? timeOut
+                                  : null,
+                              manualHoursOverride:
+                                  status == AttendanceStatus.present
+                                      ? parsedOverride
+                                      : null,
+                              plannedOtMinutes:
+                                  status == AttendanceStatus.present
+                                      ? (existing?.plannedOtMinutes ??
+                                          viewModel
+                                              .settings.defaultPlannedOtMinutes)
+                                      : 0,
+                              note: noteController.text.trim(),
+                            ),
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: const Text('Save'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+  overrideController.dispose();
+  noteController.dispose();
+}

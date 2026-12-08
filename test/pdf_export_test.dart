@@ -1,0 +1,169 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ojt_tracker/data/services/pdf_export_service.dart';
+import 'package:ojt_tracker/domain/models/attendance_entry.dart';
+import 'package:ojt_tracker/domain/models/ojt_settings.dart';
+import 'package:ojt_tracker/domain/models/weekly_progress_entry.dart';
+import 'package:ojt_tracker/domain/services/week_organizer.dart';
+
+void main() {
+  const service = PdfExportService();
+  const settings = OjtSettings(
+    familyName: 'Geronimo',
+    givenName: 'Sarah',
+    middleName: '',
+    trainingPartner: 'IBM Philippines',
+    departmentAssigned: 'MIS Dept',
+    supervisorName: 'Juan Dela Cruz',
+    coordinatorName: 'Maria Santos',
+    ojtStartDate: '2026-12-01',
+    workDays: <int>[1, 2, 3, 4, 5, 6],
+  );
+
+  test('Folio page format is 612 x 936 pt (8.5 x 13 inches) with 1 in margins',
+      () {
+    final fmt = PdfExportService.resolvePageFormat(PdfPagePreset.folio);
+    expect(fmt.width, 612.0);
+    expect(fmt.height, 936.0);
+    expect(fmt.marginLeft, 72.0);
+    expect(fmt.marginRight, 72.0);
+  });
+
+  test('Daily Attendance PDF generates valid Folio PDF bytes', () async {
+    final attendance = <String, AttendanceEntry>{
+      '2026-12-01': const AttendanceEntry(
+        dateKey: '2026-12-01',
+        timeInMinutes: 480,
+        timeOutMinutes: 1035,
+      ),
+      '2026-12-08': const AttendanceEntry(
+        dateKey: '2026-12-08',
+        status: AttendanceStatus.holiday,
+      ),
+    };
+    final pair = WeekOrganizer.buildTwoWeekPair(
+      1,
+      settings,
+      attendanceMap: attendance,
+    );
+
+    final bytes = await service.buildDailyAttendancePdf(
+      settings: settings,
+      pair: pair,
+      attendanceMap: attendance,
+      loadAssetLogos: false,
+    );
+
+    expect(bytes.length, greaterThan(1000));
+    final header = ascii.decode(bytes.sublist(0, 5));
+    expect(header, '%PDF-');
+    final rawAscii = latin1.decode(bytes);
+    expect(rawAscii, contains('/MediaBox[0 0 612 936]'));
+  });
+
+  test('Weekly Progress PDF generates valid Folio MultiPage PDF bytes', () async {
+    final week = WeekOrganizer.buildWeek(1, settings);
+    final progress = <String, WeeklyProgressEntry>{
+      '2026-12-03': const WeeklyProgressEntry(
+        dateKey: '2026-12-03',
+        duties: <String>[
+          'Retrieved host name and IP address of remote computers',
+          'Monitored tickets',
+        ],
+        problemsEncountered: <String>[
+          'Some campaigns block certain desktop applications',
+        ],
+        remarks: 'Done. Remember CMD network commands.',
+      ),
+    };
+
+    final bytes = await service.buildWeeklyProgressPdf(
+      settings: settings,
+      week: week,
+      progressMap: progress,
+      loadAssetLogos: false,
+    );
+
+    expect(bytes.length, greaterThan(1000));
+    final header = ascii.decode(bytes.sublist(0, 5));
+    expect(header, '%PDF-');
+    final rawAscii = latin1.decode(bytes);
+    expect(rawAscii, contains('/MediaBox[0 0 612 936]'));
+  });
+
+  test('Folio PDFs embed real plplogo.png and plpandccsheader.png assets',
+      () async {
+    final logoBytes = await File('assets/logos/plplogo.png').readAsBytes();
+    final headerBytes =
+        await File('assets/logos/plpandccsheader.png').readAsBytes();
+
+    final attendance = <String, AttendanceEntry>{
+      '2026-12-01': const AttendanceEntry(
+        dateKey: '2026-12-01',
+        timeInMinutes: 480,
+        timeOutMinutes: 1035,
+      ),
+    };
+    final pair = WeekOrganizer.buildTwoWeekPair(
+      1,
+      settings,
+      attendanceMap: attendance,
+    );
+    final dailyPdf = await service.buildDailyAttendancePdf(
+      settings: settings,
+      pair: pair,
+      attendanceMap: attendance,
+      leftLogoBytes: logoBytes,
+      combinedHeaderBytes: headerBytes,
+      loadAssetLogos: false,
+    );
+
+    expect(ascii.decode(dailyPdf.sublist(0, 5)), '%PDF-');
+    expect(latin1.decode(dailyPdf), contains('/MediaBox[0 0 612 936]'));
+    expect(dailyPdf.length, greaterThan(50000));
+
+    final week = WeekOrganizer.buildWeek(1, settings);
+    final progressPdf = await service.buildWeeklyProgressPdf(
+      settings: settings,
+      week: week,
+      progressMap: const <String, WeeklyProgressEntry>{},
+      leftLogoBytes: logoBytes,
+      combinedHeaderBytes: headerBytes,
+      loadAssetLogos: false,
+    );
+
+    expect(ascii.decode(progressPdf.sublist(0, 5)), '%PDF-');
+    expect(latin1.decode(progressPdf), contains('/MediaBox[0 0 612 936]'));
+    expect(progressPdf.length, greaterThan(50000));
+  });
+
+  test('Custom periodStartOverride and periodEndOverride generate valid PDFs',
+      () async {
+    final pair = WeekOrganizer.buildTwoWeekPair(1, settings);
+    final customStart = DateTime(2026, 12, 2);
+    final customEnd = DateTime(2026, 12, 10);
+
+    final dailyBytes = await service.buildDailyAttendancePdf(
+      settings: settings,
+      pair: pair,
+      attendanceMap: const <String, AttendanceEntry>{},
+      periodStartOverride: customStart,
+      periodEndOverride: customEnd,
+      loadAssetLogos: false,
+    );
+    expect(ascii.decode(dailyBytes.sublist(0, 5)), '%PDF-');
+
+    final week = WeekOrganizer.buildWeek(1, settings);
+    final progressBytes = await service.buildWeeklyProgressPdf(
+      settings: settings,
+      week: week,
+      progressMap: const <String, WeeklyProgressEntry>{},
+      periodStartOverride: DateTime(2026, 12, 2),
+      periodEndOverride: DateTime(2026, 12, 4),
+      loadAssetLogos: false,
+    );
+    expect(ascii.decode(progressBytes.sublist(0, 5)), '%PDF-');
+  });
+}

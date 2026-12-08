@@ -1,0 +1,345 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import '../../data/repositories/ojt_repository.dart';
+import '../../data/services/notification_service.dart';
+import '../../domain/models/attendance_entry.dart';
+import '../../domain/models/holiday_entry.dart';
+import '../../domain/models/ojt_settings.dart';
+import '../../domain/models/weekly_progress_entry.dart';
+import '../../domain/services/hours_calculator.dart';
+import '../../domain/services/ph_holiday_calendar.dart';
+import '../../domain/services/week_organizer.dart';
+
+/// Central MVVM ViewModel managing offline attendance logs, weekly progress,
+/// holiday lookups, customizable settings, and PDF exports.
+class OjtViewModel extends ChangeNotifier {
+  OjtViewModel({
+    OjtRepository? repository,
+    NotificationService? notificationService,
+  })  : _repository = repository ?? OjtRepository(),
+        _notificationService = notificationService ?? NotificationService();
+
+  final OjtRepository _repository;
+  final NotificationService _notificationService;
+
+  bool _isLoading = true;
+  bool get isLoading => _isLoading;
+
+  String? _errorMessage;
+  String? get errorMessage => _errorMessage;
+
+  OjtSettings _settings = const OjtSettings();
+  OjtSettings get settings => _settings;
+
+  Map<String, AttendanceEntry> _attendanceMap = <String, AttendanceEntry>{};
+  Map<String, AttendanceEntry> get attendanceMap =>
+      Map<String, AttendanceEntry>.unmodifiable(_attendanceMap);
+
+  Map<String, WeeklyProgressEntry> _progressMap =
+      <String, WeeklyProgressEntry>{};
+  Map<String, WeeklyProgressEntry> get progressMap =>
+      Map<String, WeeklyProgressEntry>.unmodifiable(_progressMap);
+
+  Map<String, HolidayEntry> _customHolidays = <String, HolidayEntry>{};
+  Map<String, HolidayEntry> get customHolidays =>
+      Map<String, HolidayEntry>.unmodifiable(_customHolidays);
+
+  Future<void> initialize() async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      await _notificationService.initialize();
+      final results = await Future.wait<Object>(<Future<Object>>[
+        _repository.loadSettings(),
+        _repository.loadAllAttendance(),
+        _repository.loadAllProgress(),
+        _repository.loadCustomHolidays(),
+      ]);
+      _settings = results[0] as OjtSettings;
+      _attendanceMap = results[1] as Map<String, AttendanceEntry>;
+      _progressMap = results[2] as Map<String, WeeklyProgressEntry>;
+      _customHolidays = results[3] as Map<String, HolidayEntry>;
+      await _syncNotifications();
+    } catch (e) {
+      _errorMessage = 'Failed to load local OJT data: $e';
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Total rendered hours across all logged attendance days.
+  double get totalRenderedHours {
+    double sum = 0.0;
+    for (final entry in _attendanceMap.values) {
+      final hrs = _repository.computeHours(entry, _settings);
+      if (hrs != null) {
+        sum += hrs;
+      }
+    }
+    return sum;
+  }
+
+  double? computeHours(AttendanceEntry entry) =>
+      _repository.computeHours(entry, _settings);
+
+  HolidayEntry? lookupHoliday(DateTime date) =>
+      _repository.lookupHoliday(date, _customHolidays);
+
+  int currentWeekNumber([DateTime? now]) =>
+      WeekOrganizer.weekNumberForDate(now ?? DateTime.now(), _settings);
+
+  int get maxSelectableWeek {
+    int maxWeek = currentWeekNumber();
+    final rawEnd = _settings.ojtEndDate?.trim();
+    if (rawEnd != null && rawEnd.isNotEmpty) {
+      try {
+        final endWeek = WeekOrganizer.weekNumberForDate(
+          PhHolidayCalendar.parseDateKey(rawEnd),
+          _settings,
+        );
+        if (endWeek > maxWeek) maxWeek = endWeek;
+      } catch (_) {
+        // Ignore invalid optional end date format.
+      }
+    }
+    for (final key in <String>{
+      ..._attendanceMap.keys,
+      ..._progressMap.keys,
+    }) {
+      final w = WeekOrganizer.weekNumberForDate(
+        PhHolidayCalendar.parseDateKey(key),
+        _settings,
+      );
+      if (w > maxWeek) maxWeek = w;
+    }
+    return maxWeek < 4 ? 4 : maxWeek + 2;
+  }
+
+  int get maxSelectablePair => (maxSelectableWeek + 1) ~/ 2;
+
+  OjtWeekRange buildWeek(int weekNumber) {
+    final loggedKeys = <String>{
+      ..._attendanceMap.keys,
+      ..._progressMap.keys,
+    };
+    return WeekOrganizer.buildWeek(
+      weekNumber,
+      _settings,
+      loggedDateKeys: loggedKeys,
+      customHolidays: _customHolidays,
+    );
+  }
+
+  OjtTwoWeekPair buildTwoWeekPair(int pairIndex) {
+    return WeekOrganizer.buildTwoWeekPair(
+      pairIndex,
+      _settings,
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+    );
+  }
+
+  double sumPairHours(OjtTwoWeekPair pair) {
+    double sum = 0.0;
+    for (final d in <DateTime>[...pair.week1.dates, ...pair.week2.dates]) {
+      final entry = _attendanceMap[PhHolidayCalendar.toDateKey(d)];
+      if (entry != null) {
+        final hrs = computeHours(entry);
+        if (hrs != null) sum += hrs;
+      }
+    }
+    return sum;
+  }
+
+  int effectivePlannedOtForDate(DateTime date) {
+    final entry = _attendanceMap[PhHolidayCalendar.toDateKey(date)];
+    if (entry != null) {
+      return entry.plannedOtMinutes;
+    }
+    return _settings.defaultPlannedOtMinutes;
+  }
+
+  Future<void> setTodayPlannedOt(int otMinutes, [DateTime? now]) async {
+    final dt = now ?? DateTime.now();
+    final key = PhHolidayCalendar.toDateKey(dt);
+    final existing = _attendanceMap[key];
+    final safeOt = otMinutes < 0 ? 0 : otMinutes;
+    final updated = (existing ?? AttendanceEntry(dateKey: key)).copyWith(
+      plannedOtMinutes: safeOt,
+    );
+    await saveAttendance(updated);
+  }
+
+  Future<void> timeInNow([DateTime? now]) async {
+    final dt = now ?? DateTime.now();
+    final key = PhHolidayCalendar.toDateKey(dt);
+    final minutes = dt.hour * 60 + dt.minute;
+    final existing = _attendanceMap[key];
+    final updated = (existing ??
+            AttendanceEntry(
+              dateKey: key,
+              plannedOtMinutes: _settings.defaultPlannedOtMinutes,
+            ))
+        .copyWith(
+      status: AttendanceStatus.present,
+      timeInMinutes: minutes,
+    );
+    await saveAttendance(updated);
+  }
+
+  Future<void> timeOutNow([DateTime? now]) async {
+    final dt = now ?? DateTime.now();
+    final key = PhHolidayCalendar.toDateKey(dt);
+    final minutes = dt.hour * 60 + dt.minute;
+    final existing = _attendanceMap[key];
+    final updated = (existing ??
+            AttendanceEntry(
+              dateKey: key,
+              plannedOtMinutes: _settings.defaultPlannedOtMinutes,
+            ))
+        .copyWith(
+      status: AttendanceStatus.present,
+      timeOutMinutes: minutes,
+    );
+    await saveAttendance(updated);
+  }
+
+  Future<void> markAsHoliday(DateTime date, {String note = ''}) async {
+    final key = PhHolidayCalendar.toDateKey(date);
+    final updated = AttendanceEntry(
+      dateKey: key,
+      status: AttendanceStatus.holiday,
+      note: note,
+    );
+    await saveAttendance(updated);
+  }
+
+  Future<void> saveAttendance(AttendanceEntry entry) async {
+    await _repository.saveAttendance(entry);
+    _attendanceMap = <String, AttendanceEntry>{
+      ..._attendanceMap,
+      entry.dateKey: entry,
+    };
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> deleteAttendance(String dateKey) async {
+    await _repository.deleteAttendance(dateKey);
+    final next = Map<String, AttendanceEntry>.from(_attendanceMap);
+    next.remove(dateKey);
+    _attendanceMap = next;
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> saveWeeklyProgress(WeeklyProgressEntry entry) async {
+    await _repository.saveProgress(entry);
+    final next = Map<String, WeeklyProgressEntry>.from(_progressMap);
+    if (entry.isEmpty) {
+      next.remove(entry.dateKey);
+    } else {
+      next[entry.dateKey] = entry;
+    }
+    _progressMap = next;
+    notifyListeners();
+  }
+
+  Future<void> updateSettings(OjtSettings nextSettings) async {
+    await _repository.saveSettings(nextSettings);
+    _settings = nextSettings;
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> applyDecFebSchedulePreset() {
+    return updateSettings(_settings.withDecFebSchedulePreset());
+  }
+
+  Future<void> addExcludedDate(String dateKey) async {
+    if (_settings.excludedDates.contains(dateKey)) return;
+    final next = List<String>.from(_settings.excludedDates)..add(dateKey);
+    next.sort();
+    await updateSettings(_settings.copyWith(excludedDates: next));
+  }
+
+  Future<void> removeExcludedDate(String dateKey) async {
+    final next = List<String>.from(_settings.excludedDates)..remove(dateKey);
+    await updateSettings(_settings.copyWith(excludedDates: next));
+  }
+
+  Future<bool> requestNotificationPermission() =>
+      _notificationService.requestPermissions();
+
+  Future<void> sendTestNotification() =>
+      _notificationService.sendTestNotification();
+
+  Future<void> addCustomHoliday(HolidayEntry entry) async {
+    await _repository.saveCustomHoliday(entry);
+    _customHolidays = <String, HolidayEntry>{
+      ..._customHolidays,
+      entry.dateKey: entry.copyWith(isCustom: true),
+    };
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> deleteCustomHoliday(String dateKey) async {
+    await _repository.deleteCustomHoliday(dateKey);
+    final next = Map<String, HolidayEntry>.from(_customHolidays);
+    next.remove(dateKey);
+    _customHolidays = next;
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> _syncNotifications() {
+    return _notificationService.rescheduleUpcoming(
+      settings: _settings,
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+    );
+  }
+
+  Future<Uint8List> buildDailyAttendancePdf({
+    required int pairIndex,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+  }) {
+    final pair = buildTwoWeekPair(pairIndex);
+    return _repository.exportDailyAttendancePdf(
+      settings: _settings,
+      pair: pair,
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+    );
+  }
+
+  Future<Uint8List> buildWeeklyProgressPdf({
+    required int weekNumber,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+  }) {
+    final week = buildWeek(weekNumber);
+    return _repository.exportWeeklyProgressPdf(
+      settings: _settings,
+      week: week,
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+    );
+  }
+
+  String formatTodayHours(AttendanceEntry? entry) {
+    if (entry == null) return '-';
+    return HoursCalculator.formatDecimalHours(computeHours(entry));
+  }
+}
