@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../domain/models/ojt_settings.dart';
 
@@ -25,6 +26,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.goalCardMuted,
     required this.goalCardTrack,
     required this.goalCardDivider,
+    required this.goalCardAccent,
   });
 
   final Brightness brightness;
@@ -46,6 +48,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color goalCardMuted;
   final Color goalCardTrack;
   final Color goalCardDivider;
+  final Color goalCardAccent;
 
   static AppPalette forPreset(AppThemePreset preset) {
     switch (preset) {
@@ -55,21 +58,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
           background: Color(0xFFFAF9F7),
           surfaceSecondary: Color(0xFFF2F1EF),
           lightAccent: Color(0xFFE8E7E3),
-          border: Color(0xFFE0DEDA),
+          border: Color(0xFFDEDCD7),
           primaryText: Color(0xFF2D3436),
           onPrimaryPill: Colors.white,
-          accent: Color(0xFFA8B8A8),
+          accent: Color(0xFF5F7462),
           onAccent: Colors.white,
-          accentDark: Color(0xFF7A8A7A),
-          accentShadow: Color(0x4DA8B8A8),
-          textSecondary: Color(0xFF636E72),
-          textTertiary: Color(0xFF9CA3AF),
+          accentDark: Color(0xFF475A4A),
+          accentShadow: Color(0x3D5F7462),
+          textSecondary: Color(0xFF596468),
+          textTertiary: Color(0xFF757F84),
           goalCardBg: Color(0xFF2D3436),
           goalCardBorder: Color(0xFF2D3436),
           goalCardText: Colors.white,
-          goalCardMuted: Color(0xFF9CA3AF),
-          goalCardTrack: Color(0x1AFAF9F7),
-          goalCardDivider: Color(0x0DFFFFFF),
+          goalCardMuted: Color(0xFFB5BEC2),
+          goalCardTrack: Color(0x26FAF9F7),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFA8B8A8),
         );
       case AppThemePreset.slateMist:
         return const AppPalette(
@@ -77,21 +81,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
           background: Color(0xFFF8F9FA),
           surfaceSecondary: Color(0xFFEFF1F4),
           lightAccent: Color(0xFFE4E7EC),
-          border: Color(0xFFDCE0E6),
+          border: Color(0xFFD8DDE4),
           primaryText: Color(0xFF263038),
           onPrimaryPill: Colors.white,
-          accent: Color(0xFF8EA4B8),
+          accent: Color(0xFF516B82),
           onAccent: Colors.white,
-          accentDark: Color(0xFF647A8F),
-          accentShadow: Color(0x4D8EA4B8),
-          textSecondary: Color(0xFF5B6874),
-          textTertiary: Color(0xFF94A0AB),
+          accentDark: Color(0xFF3D5367),
+          accentShadow: Color(0x3D516B82),
+          textSecondary: Color(0xFF54616D),
+          textTertiary: Color(0xFF707D89),
           goalCardBg: Color(0xFF263038),
           goalCardBorder: Color(0xFF263038),
           goalCardText: Colors.white,
-          goalCardMuted: Color(0xFF94A0AB),
-          goalCardTrack: Color(0x1AF8F9FA),
-          goalCardDivider: Color(0x0DFFFFFF),
+          goalCardMuted: Color(0xFFB0BCC7),
+          goalCardTrack: Color(0x26F8F9FA),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFF8EA4B8),
         );
       case AppThemePreset.warmStone:
         return const AppPalette(
@@ -99,21 +104,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
           background: Color(0xFFFAF8F5),
           surfaceSecondary: Color(0xFFF1EDE7),
           lightAccent: Color(0xFFE7E1D9),
-          border: Color(0xFFDFD8CE),
+          border: Color(0xFFDCD4C9),
           primaryText: Color(0xFF332E2A),
           onPrimaryPill: Colors.white,
-          accent: Color(0xFFB8A38E),
+          accent: Color(0xFF7D6550),
           onAccent: Colors.white,
-          accentDark: Color(0xFF8C7762),
-          accentShadow: Color(0x4DB8A38E),
-          textSecondary: Color(0xFF6B625A),
-          textTertiary: Color(0xFF9E958C),
+          accentDark: Color(0xFF614D3C),
+          accentShadow: Color(0x3D7D6550),
+          textSecondary: Color(0xFF625951),
+          textTertiary: Color(0xFF7D746B),
           goalCardBg: Color(0xFF332E2A),
           goalCardBorder: Color(0xFF332E2A),
           goalCardText: Colors.white,
-          goalCardMuted: Color(0xFF9E958C),
-          goalCardTrack: Color(0x1AFAF8F5),
-          goalCardDivider: Color(0x0DFFFFFF),
+          goalCardMuted: Color(0xFFBDB4AA),
+          goalCardTrack: Color(0x26FAF8F5),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFC4AF9A),
         );
       case AppThemePreset.monochromeInk:
         return const AppPalette(
@@ -121,21 +127,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
           background: Color(0xFFFAFAFA),
           surfaceSecondary: Color(0xFFF1F1F1),
           lightAccent: Color(0xFFE6E6E6),
-          border: Color(0xFFDDDDDD),
+          border: Color(0xFFD9D9D9),
           primaryText: Color(0xFF1F2326),
           onPrimaryPill: Colors.white,
-          accent: Color(0xFF555B60),
+          accent: Color(0xFF3F454A),
           onAccent: Colors.white,
-          accentDark: Color(0xFF2C3135),
-          accentShadow: Color(0x3D1F2326),
-          textSecondary: Color(0xFF5F666C),
-          textTertiary: Color(0xFF969DA3),
+          accentDark: Color(0xFF1F2326),
+          accentShadow: Color(0x331F2326),
+          textSecondary: Color(0xFF585F65),
+          textTertiary: Color(0xFF737A80),
           goalCardBg: Color(0xFF1F2326),
           goalCardBorder: Color(0xFF1F2326),
           goalCardText: Colors.white,
-          goalCardMuted: Color(0xFF969DA3),
-          goalCardTrack: Color(0x1AFAFAFA),
-          goalCardDivider: Color(0x0DFFFFFF),
+          goalCardMuted: Color(0xFFB5BBC0),
+          goalCardTrack: Color(0x26FAFAFA),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFA3ABB2),
         );
       case AppThemePreset.charcoalSageDark:
         return const AppPalette(
@@ -143,21 +150,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
           background: Color(0xFF1A1D1E),
           surfaceSecondary: Color(0xFF232729),
           lightAccent: Color(0xFF2C3134),
-          border: Color(0xFF32383B),
+          border: Color(0xFF373E42),
           primaryText: Color(0xFFF1F0EC),
           onPrimaryPill: Color(0xFF1A1D1E),
           accent: Color(0xFF96A896),
-          onAccent: Color(0xFF16191A),
-          accentDark: Color(0xFFB4C5B4),
+          onAccent: Color(0xFF141718),
+          accentDark: Color(0xFFB6C7B6),
           accentShadow: Color(0x3396A896),
-          textSecondary: Color(0xFFA0A8AC),
-          textTertiary: Color(0xFF6F787D),
-          goalCardBg: Color(0xFF131617),
-          goalCardBorder: Color(0xFF32383B),
+          textSecondary: Color(0xFFA8B0B4),
+          textTertiary: Color(0xFF879095),
+          goalCardBg: Color(0xFF121516),
+          goalCardBorder: Color(0xFF373E42),
           goalCardText: Color(0xFFF1F0EC),
-          goalCardMuted: Color(0xFFA0A8AC),
+          goalCardMuted: Color(0xFFA8B0B4),
           goalCardTrack: Color(0x1AF1F0EC),
           goalCardDivider: Color(0x14FFFFFF),
+          goalCardAccent: Color(0xFF96A896),
         );
       case AppThemePreset.espressoClayDark:
         return const AppPalette(
@@ -165,21 +173,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
           background: Color(0xFF1C1917),
           surfaceSecondary: Color(0xFF26221F),
           lightAccent: Color(0xFF302B27),
-          border: Color(0xFF38322E),
+          border: Color(0xFF3E3733),
           primaryText: Color(0xFFF3EFEA),
           onPrimaryPill: Color(0xFF1C1917),
-          accent: Color(0xFFB39C86),
+          accent: Color(0xFFB8A18B),
           onAccent: Color(0xFF1C1917),
-          accentDark: Color(0xFFCCB6A1),
-          accentShadow: Color(0x33B39C86),
-          textSecondary: Color(0xFFA89F96),
-          textTertiary: Color(0xFF766E66),
+          accentDark: Color(0xFFD1BCAA),
+          accentShadow: Color(0x33B8A18B),
+          textSecondary: Color(0xFFB0A79E),
+          textTertiary: Color(0xFF8F867D),
           goalCardBg: Color(0xFF141210),
-          goalCardBorder: Color(0xFF38322E),
+          goalCardBorder: Color(0xFF3E3733),
           goalCardText: Color(0xFFF3EFEA),
-          goalCardMuted: Color(0xFFA89F96),
+          goalCardMuted: Color(0xFFB0A79E),
           goalCardTrack: Color(0x1AF3EFEA),
           goalCardDivider: Color(0x14FFFFFF),
+          goalCardAccent: Color(0xFFB8A18B),
         );
     }
   }
@@ -205,6 +214,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? goalCardMuted,
     Color? goalCardTrack,
     Color? goalCardDivider,
+    Color? goalCardAccent,
   }) {
     return AppPalette(
       brightness: brightness ?? this.brightness,
@@ -226,6 +236,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       goalCardMuted: goalCardMuted ?? this.goalCardMuted,
       goalCardTrack: goalCardTrack ?? this.goalCardTrack,
       goalCardDivider: goalCardDivider ?? this.goalCardDivider,
+      goalCardAccent: goalCardAccent ?? this.goalCardAccent,
     );
   }
 
@@ -253,6 +264,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       goalCardMuted: Color.lerp(goalCardMuted, other.goalCardMuted, t)!,
       goalCardTrack: Color.lerp(goalCardTrack, other.goalCardTrack, t)!,
       goalCardDivider: Color.lerp(goalCardDivider, other.goalCardDivider, t)!,
+      goalCardAccent: Color.lerp(goalCardAccent, other.goalCardAccent, t)!,
     );
   }
 }
@@ -267,6 +279,21 @@ extension AppPaletteContext on BuildContext {
 /// Builds a calm, minimalist [ThemeData] for any [AppThemePreset].
 class AppTheme {
   const AppTheme._();
+
+  static SystemUiOverlayStyle systemOverlayStyle(AppPalette p) {
+    final isDark = p.brightness == Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: p.background,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarContrastEnforced: false,
+      systemStatusBarContrastEnforced: false,
+    );
+  }
 
   static ThemeData light() => fromPreset(AppThemePreset.sageCream);
 
@@ -376,6 +403,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        systemOverlayStyle: systemOverlayStyle(p),
       ),
       cardTheme: CardTheme(
         elevation: 0,
@@ -443,14 +471,54 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         headerBackgroundColor: p.surfaceSecondary,
         headerForegroundColor: p.primaryText,
+        todayForegroundColor: WidgetStatePropertyAll<Color>(p.accentDark),
+        todayBorder: BorderSide(color: p.accentDark, width: 1.5),
+        dayForegroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+          if (states.contains(WidgetState.selected)) return p.onAccent;
+          if (states.contains(WidgetState.disabled)) return p.textTertiary;
+          return p.primaryText;
+        }),
+        dayBackgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (states.contains(WidgetState.selected)) return p.accent;
+          return null;
+        }),
+        yearForegroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+          if (states.contains(WidgetState.selected)) return p.onAccent;
+          return p.primaryText;
+        }),
+        weekdayStyle: TextStyle(
+          fontFamily: 'PlusJakartaSans',
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: p.textSecondary,
+        ),
       ),
       timePickerTheme: TimePickerThemeData(
         backgroundColor: p.background,
         dialBackgroundColor: p.surfaceSecondary,
-        hourMinuteColor: p.surfaceSecondary,
-        hourMinuteTextColor: p.primaryText,
-        dayPeriodColor: p.lightAccent,
-        dayPeriodTextColor: p.primaryText,
+        dialHandColor: p.accent,
+        dialTextColor: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return p.onAccent;
+          return p.primaryText;
+        }),
+        hourMinuteColor: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return p.accent;
+          return p.surfaceSecondary;
+        }),
+        hourMinuteTextColor: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return p.onAccent;
+          return p.primaryText;
+        }),
+        dayPeriodColor: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return p.accent;
+          return p.surfaceSecondary;
+        }),
+        dayPeriodTextColor: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return p.onAccent;
+          return p.primaryText;
+        }),
+        dayPeriodBorderSide: BorderSide(color: p.border),
+        entryModeIconColor: p.primaryText,
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -472,6 +540,7 @@ class AppTheme {
           foregroundColor: p.primaryText,
           backgroundColor: p.background,
           disabledForegroundColor: p.textTertiary,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           side: BorderSide(color: p.border),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -500,7 +569,10 @@ class AppTheme {
           fontWeight: FontWeight.w500,
           color: p.goalCardText,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: p.goalCardBorder),
+        ),
         behavior: SnackBarBehavior.floating,
       ),
     );

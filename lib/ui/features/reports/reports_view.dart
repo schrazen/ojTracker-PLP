@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../data/services/pdf_export_service.dart';
+import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../../domain/services/week_organizer.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/minimal_components.dart';
@@ -27,6 +28,7 @@ class ReportsView extends StatefulWidget {
 class _ReportsViewState extends State<ReportsView> {
   late int _attendancePairIndex;
   late int _progressWeekNumber;
+  String? _lastStartDate;
 
   DateTime? _attendanceStartOverride;
   DateTime? _attendanceEndOverride;
@@ -36,15 +38,36 @@ class _ReportsViewState extends State<ReportsView> {
   @override
   void initState() {
     super.initState();
+    _syncToCurrentStart();
+  }
+
+  void _syncToCurrentStart() {
+    _lastStartDate = widget.viewModel.settings.ojtStartDate;
     final currentWeek = widget.viewModel.currentWeekNumber();
-    _attendancePairIndex = (currentWeek + 1) ~/ 2;
-    _progressWeekNumber = currentWeek;
+    final maxPairs = widget.viewModel.maxSelectablePair;
+    final maxWeeks = widget.viewModel.maxSelectableWeek;
+    _attendancePairIndex = ((currentWeek + 1) ~/ 2).clamp(1, maxPairs);
+    _progressWeekNumber = currentWeek.clamp(1, maxWeeks);
+    _attendanceStartOverride = null;
+    _attendanceEndOverride = null;
+    _progressStartOverride = null;
+    _progressEndOverride = null;
+  }
+
+  Future<void> _handleRefresh() async {
+    await widget.viewModel.refresh();
+    if (mounted) {
+      setState(() => _syncToCurrentStart());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final settings = widget.viewModel.settings;
+    if (_lastStartDate != settings.ojtStartDate) {
+      _syncToCurrentStart();
+    }
     final maxPairs = widget.viewModel.maxSelectablePair;
     if (_attendancePairIndex > maxPairs) _attendancePairIndex = maxPairs;
     final maxWeeks = widget.viewModel.maxSelectableWeek;
@@ -57,32 +80,50 @@ class _ReportsViewState extends State<ReportsView> {
     final attEnd = _attendanceEndOverride ?? pair.periodEnd;
     final progStart = _progressStartOverride ?? week.effectiveStart;
     final progEnd = _progressEndOverride ?? week.effectiveEnd;
-    final dateFmt = DateFormat('MMM d, yyyy');
+    final dateFmt = DateFormat('MMM d, yy');
     final fileDateFmt = DateFormat('yyyyMMdd');
 
+    final loggedAttKeys = widget.viewModel.attendanceMap.entries
+        .where((e) => e.value.hasLoggedActivity)
+        .map((e) => e.key)
+        .toSet();
     final attHasOverride =
         _attendanceStartOverride != null || _attendanceEndOverride != null;
-    final attDatesCount = attHasOverride
+    final rawAttDates = attHasOverride
         ? WeekOrganizer.buildDatesInRange(
             start: attStart,
             end: attEnd,
             settings: settings,
-            loggedDateKeys: widget.viewModel.attendanceMap.keys.toSet(),
+            loggedDateKeys: loggedAttKeys,
             customHolidays: widget.viewModel.customHolidays,
-          ).length
-        : (pair.week1.dates.length + pair.week2.dates.length);
+          )
+        : <DateTime>[...pair.week1.dates, ...pair.week2.dates];
+    final attDatesCount = settings.exportLoggedDaysOnly
+        ? rawAttDates
+            .where((d) => loggedAttKeys.contains(PhHolidayCalendar.toDateKey(d)))
+            .length
+        : rawAttDates.length;
 
+    final loggedProgKeys = widget.viewModel.progressMap.entries
+        .where((e) => !e.value.isEmpty)
+        .map((e) => e.key)
+        .toSet();
     final progHasOverride =
         _progressStartOverride != null || _progressEndOverride != null;
-    final progDatesCount = progHasOverride
+    final rawProgDates = progHasOverride
         ? WeekOrganizer.buildDatesInRange(
             start: progStart,
             end: progEnd,
             settings: settings,
-            loggedDateKeys: widget.viewModel.progressMap.keys.toSet(),
+            loggedDateKeys: loggedProgKeys,
             customHolidays: widget.viewModel.customHolidays,
-          ).length
-        : week.dates.length;
+          )
+        : week.dates;
+    final progDatesCount = settings.exportLoggedDaysOnly
+        ? rawProgDates
+            .where((d) => loggedProgKeys.contains(PhHolidayCalendar.toDateKey(d)))
+            .length
+        : rawProgDates.length;
 
     final holidayModeNote = settings.includeUnloggedHolidays
         ? 'All holidays included'
@@ -95,55 +136,132 @@ class _ReportsViewState extends State<ReportsView> {
           MinimalPageHeader(
             topLabel: 'FOLIO PDF EXPORT',
             title: 'Reports',
-            trailing: Text(
-              settings.pagePreset.name.toUpperCase(),
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.0,
-                color: pal.accentDark,
-              ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  settings.pagePreset.name.toUpperCase(),
+                  style: TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: pal.accentDark,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: _handleRefresh,
+                  child: Tooltip(
+                    message: 'Refresh',
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: pal.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: pal.border),
+                      ),
+                      child: Icon(
+                        Icons.refresh_rounded,
+                        size: 16,
+                        color: pal.primaryText,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-              children: <Widget>[
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: pal.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: pal.border),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: pal.accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${settings.pagePreset.label} • ${settings.useOfficialHeaderBanner ? "Official PLP & CCS Header" : "Custom Header"}',
-                          style: TextStyle(
-                            fontFamily: 'PlusJakartaSans',
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: pal.primaryText,
+            child: RefreshIndicator(
+              color: pal.accentDark,
+              backgroundColor: pal.background,
+              onRefresh: _handleRefresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+                children: <Widget>[
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: pal.surfaceSecondary,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: pal.border),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: pal.accent,
+                            shape: BoxShape.circle,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${settings.pagePreset.label} • ${settings.useOfficialHeaderBanner ? "Official PLP & CCS Header" : "Custom Header"}',
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: pal.primaryText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  MinimalCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
+                    borderRadius: 20,
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                'Logged Days Only',
+                                style: TextStyle(
+                                  fontFamily: 'PlusJakartaSans',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.primaryText,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                settings.exportLoggedDaysOnly
+                                    ? 'Only dates with saved input are printed'
+                                    : 'Prints all scheduled workdays in range',
+                                style: TextStyle(
+                                  fontFamily: 'PlusJakartaSans',
+                                  fontSize: 12,
+                                  color: pal.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        MinimalToggle(
+                          value: settings.exportLoggedDaysOnly,
+                          onChanged: (val) => widget.viewModel.updateSettings(
+                            settings.copyWith(exportLoggedDaysOnly: val),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                 MinimalCard(
                   padding: const EdgeInsets.all(20),
                   borderRadius: 28,
@@ -179,7 +297,15 @@ class _ReportsViewState extends State<ReportsView> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<int>(
                         value: _attendancePairIndex,
+                        isExpanded: true,
                         dropdownColor: pal.background,
+                        iconEnabledColor: pal.primaryText,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: pal.primaryText,
+                        ),
                         decoration: const InputDecoration(
                           labelText: 'Week Number',
                         ),
@@ -190,7 +316,11 @@ class _ReportsViewState extends State<ReportsView> {
                           final w2 = w1 + 1;
                           return DropdownMenuItem<int>(
                             value: idx,
-                            child: Text('Weeks $w1-$w2'),
+                            child: Text(
+                              'Weeks $w1-$w2',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           );
                         }),
                         onChanged: (val) {
@@ -208,6 +338,12 @@ class _ReportsViewState extends State<ReportsView> {
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                              ),
                               onPressed: () async {
                                 final picked =
                                     await _pickDate(context, attStart);
@@ -222,6 +358,7 @@ class _ReportsViewState extends State<ReportsView> {
                               },
                               child: Text(
                                 'From: ${dateFmt.format(attStart)}',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -229,6 +366,12 @@ class _ReportsViewState extends State<ReportsView> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                              ),
                               onPressed: () async {
                                 final picked = await _pickDate(context, attEnd);
                                 if (picked != null) {
@@ -242,6 +385,7 @@ class _ReportsViewState extends State<ReportsView> {
                               },
                               child: Text(
                                 'To: ${dateFmt.format(attEnd)}',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -250,7 +394,11 @@ class _ReportsViewState extends State<ReportsView> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '$attDatesCount working ${attDatesCount == 1 ? "day" : "days"} • $holidayModeNote',
+                        settings.exportLoggedDaysOnly
+                            ? (attDatesCount == 0
+                                ? 'No logged entries in this range yet'
+                                : '$attDatesCount logged ${attDatesCount == 1 ? "day" : "days"} selected')
+                            : '$attDatesCount scheduled ${attDatesCount == 1 ? "day" : "days"} • $holidayModeNote',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 11,
@@ -275,7 +423,11 @@ class _ReportsViewState extends State<ReportsView> {
                               ),
                               icon: const Icon(Icons.visibility_outlined,
                                   size: 18),
-                              label: const Text('Preview'),
+                              label: const Text(
+                                'Preview',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -292,7 +444,11 @@ class _ReportsViewState extends State<ReportsView> {
                                 ),
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
-                              label: const Text('Export PDF'),
+                              label: const Text(
+                                'Export PDF',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ],
@@ -336,7 +492,15 @@ class _ReportsViewState extends State<ReportsView> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<int>(
                         value: _progressWeekNumber,
+                        isExpanded: true,
                         dropdownColor: pal.background,
+                        iconEnabledColor: pal.primaryText,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: pal.primaryText,
+                        ),
                         decoration: const InputDecoration(
                           labelText: 'Week #',
                         ),
@@ -345,7 +509,11 @@ class _ReportsViewState extends State<ReportsView> {
                           final w = i + 1;
                           return DropdownMenuItem<int>(
                             value: w,
-                            child: Text('Week $w'),
+                            child: Text(
+                              'Week $w',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           );
                         }),
                         onChanged: (val) {
@@ -363,6 +531,12 @@ class _ReportsViewState extends State<ReportsView> {
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                              ),
                               onPressed: () async {
                                 final picked =
                                     await _pickDate(context, progStart);
@@ -377,6 +551,7 @@ class _ReportsViewState extends State<ReportsView> {
                               },
                               child: Text(
                                 'From: ${dateFmt.format(progStart)}',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -384,6 +559,12 @@ class _ReportsViewState extends State<ReportsView> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                              ),
                               onPressed: () async {
                                 final picked =
                                     await _pickDate(context, progEnd);
@@ -398,6 +579,7 @@ class _ReportsViewState extends State<ReportsView> {
                               },
                               child: Text(
                                 'To: ${dateFmt.format(progEnd)}',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -406,7 +588,11 @@ class _ReportsViewState extends State<ReportsView> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '$progDatesCount working ${progDatesCount == 1 ? "day" : "days"} • $holidayModeNote',
+                        settings.exportLoggedDaysOnly
+                            ? (progDatesCount == 0
+                                ? 'No logged entries in this range yet'
+                                : '$progDatesCount logged ${progDatesCount == 1 ? "day" : "days"} selected')
+                            : '$progDatesCount scheduled ${progDatesCount == 1 ? "day" : "days"} • $holidayModeNote',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 11,
@@ -431,7 +617,11 @@ class _ReportsViewState extends State<ReportsView> {
                               ),
                               icon: const Icon(Icons.visibility_outlined,
                                   size: 18),
-                              label: const Text('Preview'),
+                              label: const Text(
+                                'Preview',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -448,7 +638,11 @@ class _ReportsViewState extends State<ReportsView> {
                                 ),
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
-                              label: const Text('Export PDF'),
+                              label: const Text(
+                                'Export PDF',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ],
@@ -457,6 +651,7 @@ class _ReportsViewState extends State<ReportsView> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
         ],

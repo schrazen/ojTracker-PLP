@@ -72,6 +72,28 @@ class OjtViewModel extends ChangeNotifier {
     }
   }
 
+  /// Reloads settings, attendance logs, weekly progress, and custom holidays
+  /// from local storage without triggering the startup splash screen.
+  Future<void> refresh() async {
+    _errorMessage = null;
+    try {
+      final results = await Future.wait<Object>(<Future<Object>>[
+        _repository.loadSettings(),
+        _repository.loadAllAttendance(),
+        _repository.loadAllProgress(),
+        _repository.loadCustomHolidays(),
+      ]);
+      _settings = results[0] as OjtSettings;
+      _attendanceMap = results[1] as Map<String, AttendanceEntry>;
+      _progressMap = results[2] as Map<String, WeeklyProgressEntry>;
+      _customHolidays = results[3] as Map<String, HolidayEntry>;
+      await _syncNotifications();
+    } catch (e) {
+      _errorMessage = 'Failed to refresh local OJT data: $e';
+    }
+    notifyListeners();
+  }
+
   /// Total rendered hours across all logged attendance days.
   double get totalRenderedHours {
     double sum = 0.0;
@@ -124,8 +146,12 @@ class OjtViewModel extends ChangeNotifier {
 
   OjtWeekRange buildWeek(int weekNumber) {
     final loggedKeys = <String>{
-      ..._attendanceMap.keys,
-      ..._progressMap.keys,
+      ..._attendanceMap.entries
+          .where((e) => e.value.hasLoggedActivity)
+          .map((e) => e.key),
+      ..._progressMap.entries
+          .where((e) => !e.value.isEmpty)
+          .map((e) => e.key),
     };
     return WeekOrganizer.buildWeek(
       weekNumber,
@@ -169,6 +195,12 @@ class OjtViewModel extends ChangeNotifier {
     final key = PhHolidayCalendar.toDateKey(dt);
     final existing = _attendanceMap[key];
     final safeOt = otMinutes < 0 ? 0 : otMinutes;
+    if (safeOt == 0 && (existing == null || !existing.hasLoggedActivity)) {
+      if (existing != null) {
+        await deleteAttendance(key);
+      }
+      return;
+    }
     final updated = (existing ?? AttendanceEntry(dateKey: key)).copyWith(
       plannedOtMinutes: safeOt,
     );
@@ -250,6 +282,14 @@ class OjtViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> deleteWeeklyProgress(String dateKey) async {
+    await _repository.deleteProgress(dateKey);
+    final next = Map<String, WeeklyProgressEntry>.from(_progressMap);
+    next.remove(dateKey);
+    _progressMap = next;
+    notifyListeners();
+  }
+
   Future<void> updateSettings(OjtSettings nextSettings) async {
     await _repository.saveSettings(nextSettings);
     _settings = nextSettings;
@@ -273,6 +313,15 @@ class OjtViewModel extends ChangeNotifier {
     await updateSettings(_settings.copyWith(excludedDates: next));
   }
 
+  Future<void> clearExcludedDates() async {
+    if (_settings.excludedDates.isEmpty) return;
+    await updateSettings(_settings.copyWith(excludedDates: const <String>[]));
+  }
+
+  Future<void> resetSettingsToDefaults() {
+    return updateSettings(const OjtSettings());
+  }
+
   Future<bool> requestNotificationPermission() =>
       _notificationService.requestPermissions();
 
@@ -285,6 +334,24 @@ class OjtViewModel extends ChangeNotifier {
       ..._customHolidays,
       entry.dateKey: entry.copyWith(isCustom: true),
     };
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> updateCustomHoliday(
+    String oldDateKey,
+    HolidayEntry updated,
+  ) async {
+    if (oldDateKey != updated.dateKey) {
+      await _repository.deleteCustomHoliday(oldDateKey);
+    }
+    await _repository.saveCustomHoliday(updated);
+    final next = Map<String, HolidayEntry>.from(_customHolidays);
+    if (oldDateKey != updated.dateKey) {
+      next.remove(oldDateKey);
+    }
+    next[updated.dateKey] = updated.copyWith(isCustom: true);
+    _customHolidays = next;
     notifyListeners();
     await _syncNotifications();
   }

@@ -166,4 +166,62 @@ void main() {
     );
     expect(ascii.decode(progressBytes.sublist(0, 5)), '%PDF-');
   });
+
+  test('exportLoggedDaysOnly supports partial and empty weeks cleanly',
+      () async {
+    final partialAttendance = <String, AttendanceEntry>{
+      '2026-12-09': const AttendanceEntry(
+        dateKey: '2026-12-09',
+        timeInMinutes: 480,
+        timeOutMinutes: 1020,
+      ),
+    };
+    final partialProgress = <String, WeeklyProgressEntry>{
+      '2026-12-09': const WeeklyProgressEntry(
+        dateKey: '2026-12-09',
+        duties: <String>['Orientation and system setup'],
+      ),
+    };
+    final pair = WeekOrganizer.buildTwoWeekPair(
+      2,
+      settings,
+      attendanceMap: partialAttendance,
+    );
+    final week = WeekOrganizer.buildWeek(2, settings);
+
+    for (final loggedOnly in <bool>[true, false]) {
+      final exportSettings = settings.copyWith(exportLoggedDaysOnly: loggedOnly);
+      final dailyPartial = await service.buildDailyAttendancePdf(
+        settings: exportSettings,
+        pair: pair,
+        attendanceMap: partialAttendance,
+        loadAssetLogos: false,
+      );
+      expect(ascii.decode(dailyPartial.sublist(0, 5)), '%PDF-');
+
+      final dailyEmpty = await service.buildDailyAttendancePdf(
+        settings: exportSettings,
+        pair: pair,
+        attendanceMap: const <String, AttendanceEntry>{},
+        loadAssetLogos: false,
+      );
+      expect(ascii.decode(dailyEmpty.sublist(0, 5)), '%PDF-');
+
+      final progPartial = await service.buildWeeklyProgressPdf(
+        settings: exportSettings,
+        week: week,
+        progressMap: partialProgress,
+        loadAssetLogos: false,
+      );
+      expect(ascii.decode(progPartial.sublist(0, 5)), '%PDF-');
+
+      final progEmpty = await service.buildWeeklyProgressPdf(
+        settings: exportSettings,
+        week: week,
+        progressMap: const <String, WeeklyProgressEntry>{},
+        loadAssetLogos: false,
+      );
+      expect(ascii.decode(progEmpty.sublist(0, 5)), '%PDF-');
+    }
+  });
 }

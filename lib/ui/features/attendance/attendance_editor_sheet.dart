@@ -28,7 +28,7 @@ Future<void> showAttendanceEditorSheet({
   int? timeIn = existing?.timeInMinutes;
   int? timeOut = existing?.timeOutMinutes;
   final overrideController = TextEditingController(
-    text: existing?.manualHoursOverride?.toStringAsFixed(2) ?? '',
+    text: existing?.manualHoursOverride?.toStringAsFixed(1) ?? '',
   );
   final noteController = TextEditingController(text: existing?.note ?? '');
 
@@ -76,6 +76,8 @@ Future<void> showAttendanceEditorSheet({
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  const MinimalSheetHandle(),
+                  const SizedBox(height: 16),
                   const MinimalCardLabel('LOG ATTENDANCE'),
                   const SizedBox(height: 6),
                   Text(
@@ -141,24 +143,40 @@ Future<void> showAttendanceEditorSheet({
                       children: <Widget>[
                         Expanded(
                           child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 12,
+                              ),
+                            ),
                             onPressed: () => pickTime(true),
                             icon: const Icon(Icons.login_rounded, size: 18),
                             label: Text(
                               timeIn != null
                                   ? 'In: ${HoursCalculator.formatTimeWithPeriod(timeIn)}'
                                   : 'Set Time-In',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 12,
+                              ),
+                            ),
                             onPressed: () => pickTime(false),
                             icon: const Icon(Icons.logout_rounded, size: 18),
                             label: Text(
                               timeOut != null
                                   ? 'Out: ${HoursCalculator.formatTimeWithPeriod(timeOut)}'
                                   : 'Set Time-Out',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ),
@@ -170,8 +188,8 @@ Future<void> showAttendanceEditorSheet({
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'Manual Hours Override (optional)',
-                        hintText: 'Leave blank to auto-calculate',
+                        labelText: 'Manual Hours (optional)',
+                        hintText: 'Whole hours (e.g. 8)',
                       ),
                     ),
                   ],

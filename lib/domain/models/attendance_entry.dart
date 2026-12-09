@@ -57,6 +57,15 @@ class AttendanceEntry {
 
   bool get hasBothTimes => timeInMinutes != null && timeOutMinutes != null;
 
+  /// Whether this entry contains an intentional user/schedule log (rather than
+  /// a placeholder row created purely for a default planned-OT value).
+  bool get hasLoggedActivity =>
+      status != AttendanceStatus.present ||
+      timeInMinutes != null ||
+      timeOutMinutes != null ||
+      manualHoursOverride != null ||
+      note.trim().isNotEmpty;
+
   AttendanceEntry copyWith({
     String? dateKey,
     AttendanceStatus? status,

@@ -45,6 +45,8 @@ class OjtRepository {
   Future<void> saveProgress(WeeklyProgressEntry entry) =>
       _db.upsertProgress(entry);
 
+  Future<void> deleteProgress(String dateKey) => _db.deleteProgress(dateKey);
+
   Future<Map<String, HolidayEntry>> loadCustomHolidays() =>
       _db.loadCustomHolidays();
 

@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/pixel_cat_loader.dart';
 import '../../view_models/ojt_view_model.dart';
 import '../attendance/attendance_view.dart';
 import '../progress/progress_view.dart';
@@ -10,9 +13,14 @@ import '../today/today_view.dart';
 
 /// Root 5-tab minimalist shell (`Home`, `Attendance`, `Progress`, `Reports`, `Settings`).
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.viewModel});
+  const HomeShell({
+    super.key,
+    required this.viewModel,
+    this.minSplashDuration = Duration.zero,
+  });
 
   final OjtViewModel viewModel;
+  final Duration minSplashDuration;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -20,6 +28,27 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
+  late bool _splashHoldActive;
+  Timer? _splashTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _splashHoldActive = widget.minSplashDuration > Duration.zero;
+    if (_splashHoldActive) {
+      _splashTimer = Timer(widget.minSplashDuration, () {
+        if (mounted) {
+          setState(() => _splashHoldActive = false);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _splashTimer?.cancel();
+    super.dispose();
+  }
 
   static const List<_NavTabSpec> _tabs = <_NavTabSpec>[
     _NavTabSpec(
@@ -56,39 +85,42 @@ class _HomeShellState extends State<HomeShell> {
     return ListenableBuilder(
       listenable: widget.viewModel,
       builder: (context, _) {
-        if (widget.viewModel.isLoading) {
-          return Scaffold(
+        final showSplash = widget.viewModel.isLoading || _splashHoldActive;
+        final Widget content;
+        if (showSplash) {
+          content = const AppStartupSplash(key: ValueKey<bool>(true));
+        } else {
+          final pages = <Widget>[
+            TodayView(viewModel: widget.viewModel),
+            AttendanceView(viewModel: widget.viewModel),
+            ProgressView(viewModel: widget.viewModel),
+            ReportsView(viewModel: widget.viewModel),
+            SettingsView(viewModel: widget.viewModel),
+          ];
+
+          content = Scaffold(
+            key: const ValueKey<bool>(false),
             backgroundColor: p.background,
             body: Center(
-              child: CircularProgressIndicator(color: p.accentDark),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: IndexedStack(
+                  index: _selectedIndex,
+                  children: pages,
+                ),
+              ),
+            ),
+            bottomNavigationBar: _MinimalBottomNavBar(
+              tabs: _tabs,
+              selectedIndex: _selectedIndex,
+              onSelected: (idx) => setState(() => _selectedIndex = idx),
             ),
           );
         }
 
-        final pages = <Widget>[
-          TodayView(viewModel: widget.viewModel),
-          AttendanceView(viewModel: widget.viewModel),
-          ProgressView(viewModel: widget.viewModel),
-          ReportsView(viewModel: widget.viewModel),
-          SettingsView(viewModel: widget.viewModel),
-        ];
-
-        return Scaffold(
-          backgroundColor: p.background,
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: IndexedStack(
-                index: _selectedIndex,
-                children: pages,
-              ),
-            ),
-          ),
-          bottomNavigationBar: _MinimalBottomNavBar(
-            tabs: _tabs,
-            selectedIndex: _selectedIndex,
-            onSelected: (idx) => setState(() => _selectedIndex = idx),
-          ),
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: content,
         );
       },
     );

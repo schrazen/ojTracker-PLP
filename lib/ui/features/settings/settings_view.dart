@@ -135,15 +135,6 @@ class _SettingsViewState extends State<SettingsView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       const MinimalCardLabel('APPEARANCE'),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Minimalist neutral & single muted accent themes',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 12,
-                          color: p.textSecondary,
-                        ),
-                      ),
                       const SizedBox(height: 14),
                       LayoutBuilder(
                         builder: (context, constraints) {
@@ -256,8 +247,7 @@ class _SettingsViewState extends State<SettingsView> {
                       const SizedBox(height: 14),
                       _ToggleRow(
                         title: 'Shift Reminder Notifications',
-                        subtitle:
-                            'Offline local alerts for Time-In & Time-Out/OT',
+                        subtitle: 'Local Time-In & Time-Out alerts',
                         value: settings.notificationsEnabled,
                         onChanged: (val) async {
                           if (val) {
@@ -273,7 +263,15 @@ class _SettingsViewState extends State<SettingsView> {
                         const SizedBox(height: 14),
                         DropdownButtonFormField<NotificationMode>(
                           value: settings.notificationMode,
+                          isExpanded: true,
                           dropdownColor: p.background,
+                          iconEnabledColor: p.primaryText,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: p.primaryText,
+                          ),
                           decoration: const InputDecoration(
                             labelText: 'Reminder Frequency',
                           ),
@@ -282,6 +280,7 @@ class _SettingsViewState extends State<SettingsView> {
                               value: mode,
                               child: Text(
                                 mode.label,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             );
@@ -298,7 +297,7 @@ class _SettingsViewState extends State<SettingsView> {
                             NotificationMode.withPreReminders) ...<Widget>[
                           const SizedBox(height: 12),
                           Text(
-                            'Notify Before Shift (Soon Reminder)',
+                            'Pre-Reminder',
                             style: TextStyle(
                               fontFamily: 'PlusJakartaSans',
                               fontSize: 12,
@@ -368,8 +367,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       _ToggleRow(
                         title: 'Time-In / Time-Out Guard Warnings',
-                        subtitle:
-                            'Formal alerts on early, late, or unusual clock times',
+                        subtitle: 'Confirm early or unusual times',
                         value: settings.enableTimeGuardWarnings,
                         onChanged: (val) => widget.viewModel.updateSettings(
                           settings.copyWith(enableTimeGuardWarnings: val),
@@ -386,15 +384,6 @@ class _SettingsViewState extends State<SettingsView> {
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: p.primaryText,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Applied automatically to upcoming duty days & reminders',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 12,
-                          color: p.textSecondary,
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -434,7 +423,7 @@ class _SettingsViewState extends State<SettingsView> {
                       const SizedBox(height: 14),
                       _ToggleRow(
                         title: 'Deduct 1-hour Lunch Break',
-                        subtitle: 'Subtracts 60 mins on shifts >= 5 hrs',
+                        subtitle: '60 min deduction on shifts ≥ 5 hrs',
                         value: settings.deductLunchBreak,
                         onChanged: (val) => widget.viewModel.updateSettings(
                           settings.copyWith(deductLunchBreak: val),
@@ -446,8 +435,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       _ToggleRow(
                         title: 'Include Unlogged Holidays',
-                        subtitle:
-                            'Exempts holidays like Christmas unless you log them',
+                        subtitle: 'Show unlogged holidays in schedule',
                         value: settings.includeUnloggedHolidays,
                         onChanged: (val) => widget.viewModel.updateSettings(
                           settings.copyWith(includeUnloggedHolidays: val),
@@ -459,7 +447,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       _ToggleRow(
                         title: 'Clamp to Official Shift',
-                        subtitle: 'Clamps early Time-In to shift start',
+                        subtitle: 'Align early Time-In to shift start',
                         value: settings.useShiftClamping,
                         onChanged: (val) => widget.viewModel.updateSettings(
                           settings.copyWith(useShiftClamping: val),
@@ -471,6 +459,12 @@ class _SettingsViewState extends State<SettingsView> {
                           children: <Widget>[
                             Expanded(
                               child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 12,
+                                  ),
+                                ),
                                 onPressed: () => _pickShiftTime(
                                   context: context,
                                   initialMinutes: settings.shiftStartMinutes,
@@ -481,12 +475,20 @@ class _SettingsViewState extends State<SettingsView> {
                                 ),
                                 child: Text(
                                   'In: ${HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 12,
+                                  ),
+                                ),
                                 onPressed: () => _pickShiftTime(
                                   context: context,
                                   initialMinutes: settings.shiftEndMinutes,
@@ -497,6 +499,8 @@ class _SettingsViewState extends State<SettingsView> {
                                 ),
                                 child: Text(
                                   'Out: ${HoursCalculator.formatTimeWithPeriod(settings.shiftEndMinutes)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ),
@@ -505,14 +509,26 @@ class _SettingsViewState extends State<SettingsView> {
                         const SizedBox(height: 12),
                         DropdownButtonFormField<OvertimeRule>(
                           value: settings.overtimeRule,
+                          isExpanded: true,
                           dropdownColor: p.background,
+                          iconEnabledColor: p.primaryText,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: p.primaryText,
+                          ),
                           decoration: const InputDecoration(
                             labelText: 'Overtime Rule',
                           ),
                           items: OvertimeRule.values.map((rule) {
                             return DropdownMenuItem<OvertimeRule>(
                               value: rule,
-                              child: Text(rule.label),
+                              child: Text(
+                                rule.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             );
                           }).toList(),
                           onChanged: (val) {
@@ -530,7 +546,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       _ToggleRow(
                         title: 'Official PLP & CCS Header Banner',
-                        subtitle: 'Uses plplogo.png & plpandccsheader.png in PDF',
+                        subtitle: 'Include school logos in PDF',
                         value: settings.useOfficialHeaderBanner,
                         onChanged: (val) => widget.viewModel.updateSettings(
                           settings.copyWith(useOfficialHeaderBanner: val),
@@ -539,14 +555,26 @@ class _SettingsViewState extends State<SettingsView> {
                       const SizedBox(height: 14),
                       DropdownButtonFormField<HoursRoundingMode>(
                         value: settings.roundingMode,
+                        isExpanded: true,
                         dropdownColor: p.background,
+                        iconEnabledColor: p.primaryText,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: p.primaryText,
+                        ),
                         decoration: const InputDecoration(
                           labelText: 'Decimal Hours Precision',
                         ),
                         items: HoursRoundingMode.values.map((mode) {
                           return DropdownMenuItem<HoursRoundingMode>(
                             value: mode,
-                            child: Text(mode.label),
+                            child: Text(
+                              mode.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           );
                         }).toList(),
                         onChanged: (val) {
@@ -560,14 +588,26 @@ class _SettingsViewState extends State<SettingsView> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<PdfPagePreset>(
                         value: settings.pagePreset,
+                        isExpanded: true,
                         dropdownColor: p.background,
+                        iconEnabledColor: p.primaryText,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: p.primaryText,
+                        ),
                         decoration: const InputDecoration(
                           labelText: 'PDF Page Setup',
                         ),
                         items: PdfPagePreset.values.map((preset) {
                           return DropdownMenuItem<PdfPagePreset>(
                             value: preset,
-                            child: Text(preset.label),
+                            child: Text(
+                              preset.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           );
                         }).toList(),
                         onChanged: (val) {
@@ -604,7 +644,11 @@ class _SettingsViewState extends State<SettingsView> {
                           }
                         },
                         icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
-                        label: const Text('Apply Dec 2026 – Feb 2027 Schedule'),
+                        label: const Text(
+                          'Use Dec–Feb Schedule Preset',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
@@ -623,7 +667,11 @@ class _SettingsViewState extends State<SettingsView> {
                           }
                         },
                         icon: const Icon(Icons.event_outlined, size: 18),
-                        label: Text('Week 1 Anchor: ${settings.ojtStartDate}'),
+                        label: Text(
+                          'Week 1 Start: ${settings.ojtStartDate}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Row(
@@ -652,8 +700,9 @@ class _SettingsViewState extends State<SettingsView> {
                               ),
                               label: Text(
                                 settings.ojtEndDate != null
-                                    ? 'OJT End: ${settings.ojtEndDate}'
-                                    : 'Set OJT End Date (Optional)',
+                                    ? 'End: ${settings.ojtEndDate}'
+                                    : 'OJT End Date (Optional)',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -717,17 +766,26 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       const SizedBox(height: 16),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
-                          Text(
-                            'Skipped / Non-Duty Dates',
-                            style: TextStyle(
-                              fontFamily: 'PlusJakartaSans',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: p.primaryText,
+                          Expanded(
+                            child: Text(
+                              'Skipped / Non-Duty Dates',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: p.primaryText,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          if (settings.excludedDates.isNotEmpty)
+                            TextButton(
+                              onPressed: widget.viewModel.clearExcludedDates,
+                              child: const Text('Clear'),
+                            ),
                           TextButton.icon(
                             onPressed: () async {
                               final picked =
@@ -745,7 +803,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       if (settings.excludedDates.isEmpty)
                         Text(
-                          'None added (holidays are already exempted unless logged).',
+                          'None added.',
                           style: TextStyle(
                             fontFamily: 'PlusJakartaSans',
                             fontSize: 12,
@@ -812,7 +870,7 @@ class _SettingsViewState extends State<SettingsView> {
                         controller: _partnerCtrl,
                         onChanged: (_) => _persistMetadataSilently(),
                         decoration: const InputDecoration(
-                          labelText: 'Training Partner / Host Establishment',
+                          labelText: 'Training Partner',
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -828,8 +886,7 @@ class _SettingsViewState extends State<SettingsView> {
                         controller: _supervisorCtrl,
                         onChanged: (_) => _persistMetadataSilently(),
                         decoration: const InputDecoration(
-                          labelText:
-                              'Supervisor In-Charge / Immediate Superior',
+                          labelText: 'Supervisor In-Charge',
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -846,7 +903,7 @@ class _SettingsViewState extends State<SettingsView> {
                         keyboardType: TextInputType.number,
                         onChanged: (_) => _persistMetadataSilently(),
                         decoration: const InputDecoration(
-                          labelText: 'Required Total OJT Hours',
+                          labelText: 'Required OJT Hours',
                         ),
                       ),
                       if (!settings.useOfficialHeaderBanner) ...<Widget>[
@@ -911,7 +968,7 @@ class _SettingsViewState extends State<SettingsView> {
                       const MinimalCardLabel('CUSTOM HOLIDAYS'),
                       const SizedBox(height: 8),
                       Text(
-                        'Built-in Philippine Regular & Special holidays are checked offline. Add local or company holidays below.',
+                        'Built-in PH holidays are included offline.',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 12,
@@ -920,7 +977,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
-                        onPressed: () => _openAddHolidayDialog(context),
+                        onPressed: () => _openHolidayDialog(context),
                         icon: const Icon(Icons.add_rounded, size: 18),
                         label: const Text('Add Custom Holiday'),
                       ),
@@ -930,8 +987,12 @@ class _SettingsViewState extends State<SettingsView> {
                           return ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
+                            onTap: () =>
+                                _openHolidayDialog(context, existing: h),
                             title: Text(
                               h.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontFamily: 'PlusJakartaSans',
                                 fontWeight: FontWeight.w600,
@@ -946,17 +1007,55 @@ class _SettingsViewState extends State<SettingsView> {
                                 color: p.textSecondary,
                               ),
                             ),
-                            trailing: IconButton(
-                              icon: Icon(
-                                Icons.delete_outline,
-                                color: p.textSecondary,
-                              ),
-                              onPressed: () =>
-                                  widget.viewModel.deleteCustomHoliday(h.dateKey),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                IconButton(
+                                  tooltip: 'Edit',
+                                  icon: Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                    color: p.textSecondary,
+                                  ),
+                                  onPressed: () =>
+                                      _openHolidayDialog(context, existing: h),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete',
+                                  icon: Icon(
+                                    Icons.delete_outline,
+                                    size: 19,
+                                    color: p.textSecondary,
+                                  ),
+                                  onPressed: () => widget.viewModel
+                                      .deleteCustomHoliday(h.dateKey),
+                                ),
+                              ],
                             ),
                           );
                         }),
                       ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                MinimalCard(
+                  padding: const EdgeInsets.all(20),
+                  borderRadius: 28,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      const MinimalCardLabel('PREFERENCES RESET'),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: () => _confirmResetSettings(context),
+                        icon: const Icon(Icons.restore_rounded, size: 18),
+                        label: const Text(
+                          'Reset Settings to Defaults',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -994,10 +1093,46 @@ class _SettingsViewState extends State<SettingsView> {
     }
   }
 
-  Future<void> _openAddHolidayDialog(BuildContext context) async {
-    DateTime selectedDate = DateTime.now();
-    bool isSpecial = true;
-    final nameCtrl = TextEditingController();
+  Future<void> _confirmResetSettings(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Settings?'),
+        content: const Text(
+          'Restores shift, schedule, theme, and notification settings to defaults. Saved attendance and progress logs remain untouched.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.viewModel.resetSettingsToDefaults();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Settings restored to defaults.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openHolidayDialog(
+    BuildContext context, {
+    HolidayEntry? existing,
+  }) async {
+    final isEditing = existing != null;
+    DateTime selectedDate = isEditing
+        ? PhHolidayCalendar.parseDateKey(existing.dateKey)
+        : DateTime.now();
+    bool isSpecial = existing?.isSpecial ?? true;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
 
     await showDialog<void>(
       context: context,
@@ -1005,7 +1140,7 @@ class _SettingsViewState extends State<SettingsView> {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             return AlertDialog(
-              title: const Text('Add Custom Holiday'),
+              title: Text(isEditing ? 'Edit Custom Holiday' : 'Add Custom Holiday'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1046,17 +1181,23 @@ class _SettingsViewState extends State<SettingsView> {
                   onPressed: () async {
                     final name = nameCtrl.text.trim();
                     if (name.isEmpty) return;
-                    await widget.viewModel.addCustomHoliday(
-                      HolidayEntry(
-                        dateKey: PhHolidayCalendar.toDateKey(selectedDate),
-                        name: name,
-                        isSpecial: isSpecial,
-                        isCustom: true,
-                      ),
+                    final nextEntry = HolidayEntry(
+                      dateKey: PhHolidayCalendar.toDateKey(selectedDate),
+                      name: name,
+                      isSpecial: isSpecial,
+                      isCustom: true,
                     );
+                    if (isEditing) {
+                      await widget.viewModel.updateCustomHoliday(
+                        existing.dateKey,
+                        nextEntry,
+                      );
+                    } else {
+                      await widget.viewModel.addCustomHoliday(nextEntry);
+                    }
                     if (ctx.mounted) Navigator.pop(ctx);
                   },
-                  child: const Text('Add'),
+                  child: Text(isEditing ? 'Save' : 'Add'),
                 ),
               ],
             );

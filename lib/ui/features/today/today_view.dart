@@ -170,7 +170,7 @@ class _TodayViewState extends State<TodayView> {
         entry != null ? widget.viewModel.computeHours(entry) : null;
     final todayHoursText = todayHours != null
         ? HoursCalculator.formatDecimalHours(todayHours)
-        : (isNonWorkingStatus ? '-' : '0.00');
+        : (isNonWorkingStatus ? '-' : '0.0');
 
     String statusText;
     if (entry == null) {
@@ -238,43 +238,83 @@ class _TodayViewState extends State<TodayView> {
 
     return SafeArea(
       bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
-        children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Text(
-                'ojTracker',
-                style: TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                  color: p.primaryText,
-                ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: p.surfaceSecondary,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: p.border),
-                ),
-                child: Text(
-                  'WEEK $weekNum',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
-                    color: p.accentDark,
+      child: RefreshIndicator(
+        color: p.accentDark,
+        backgroundColor: p.background,
+        onRefresh: widget.viewModel.refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
+          children: <Widget>[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    'ojTracker',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                      color: p.primaryText,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Text(
+                        'WEEK $weekNum',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.0,
+                          color: p.accentDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: widget.viewModel.refresh,
+                      child: Tooltip(
+                        message: 'Refresh',
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: p.surfaceSecondary,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Icon(
+                            Icons.refresh_rounded,
+                            size: 16,
+                            color: p.primaryText,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           const SizedBox(height: 16),
           MinimalCard(
             padding: const EdgeInsets.all(20),
@@ -314,6 +354,8 @@ class _TodayViewState extends State<TodayView> {
                       ),
                       child: Text(
                         dayTypeLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 11,
@@ -325,35 +367,39 @@ class _TodayViewState extends State<TodayView> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: <Widget>[
-                    Text(
-                      clockMain,
-                      style: TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 44,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.9,
-                        height: 1.05,
-                        color: p.primaryText,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: <Widget>[
+                      Text(
+                        clockMain,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 44,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.9,
+                          height: 1.05,
+                          color: p.primaryText,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      clockPeriod,
-                      style: TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: p.textSecondary,
+                      const SizedBox(width: 8),
+                      Text(
+                        clockPeriod,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: p.textSecondary,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 14),
                 const Divider(),
@@ -766,33 +812,37 @@ class _TodayViewState extends State<TodayView> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: <Widget>[
-                    Text(
-                      HoursCalculator.formatDecimalHours(totalRendered),
-                      style: TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
-                        color: p.goalCardText,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: <Widget>[
+                      Text(
+                        HoursCalculator.formatDecimalHours(totalRendered),
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 30,
+                          fontWeight: FontWeight.w800,
+                          color: p.goalCardText,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '/ ${targetHours.toStringAsFixed(0)} hrs',
-                      style: TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: p.goalCardMuted,
+                      const SizedBox(width: 8),
+                      Text(
+                        '/ ${targetHours.toStringAsFixed(0)} hrs',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: p.goalCardMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 14),
                 ClipRRect(
@@ -807,7 +857,7 @@ class _TodayViewState extends State<TodayView> {
                       child: Container(
                         height: 12,
                         decoration: BoxDecoration(
-                          color: p.accent,
+                          color: p.goalCardAccent,
                           borderRadius: BorderRadius.circular(9999),
                         ),
                       ),
@@ -859,7 +909,7 @@ class _TodayViewState extends State<TodayView> {
           const SizedBox(height: 16),
           MinimalCard(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            borderRadius: 16,
+            borderRadius: 24,
             child: Row(
               children: <Widget>[
                 Expanded(
@@ -901,6 +951,7 @@ class _TodayViewState extends State<TodayView> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

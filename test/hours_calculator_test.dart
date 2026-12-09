@@ -19,7 +19,7 @@ void main() {
             timeInMinutes: hm(8, 0),
             timeOutMinutes: hm(17, 15),
           ),
-          '8.00',
+          '8.0',
         ),
         (
           AttendanceEntry(
@@ -27,7 +27,7 @@ void main() {
             timeInMinutes: hm(8, 5),
             timeOutMinutes: hm(17, 0),
           ),
-          '7.91',
+          '7.0',
         ),
         (
           AttendanceEntry(
@@ -35,7 +35,7 @@ void main() {
             timeInMinutes: hm(7, 58),
             timeOutMinutes: hm(17, 0),
           ),
-          '8.00',
+          '8.0',
         ),
         (
           AttendanceEntry(
@@ -43,7 +43,7 @@ void main() {
             timeInMinutes: hm(7, 30),
             timeOutMinutes: hm(17, 5),
           ),
-          '8.00',
+          '8.0',
         ),
         (
           AttendanceEntry(
@@ -51,7 +51,7 @@ void main() {
             timeInMinutes: hm(8, 0),
             timeOutMinutes: hm(17, 30),
           ),
-          '8.00',
+          '8.0',
         ),
         (
           AttendanceEntry(
@@ -59,7 +59,7 @@ void main() {
             timeInMinutes: hm(8, 0),
             timeOutMinutes: hm(19, 5),
           ),
-          '10.00',
+          '10.0',
         ),
         (
           const AttendanceEntry(
@@ -74,7 +74,7 @@ void main() {
             timeInMinutes: hm(7, 45),
             timeOutMinutes: hm(17, 0),
           ),
-          '8.00',
+          '8.0',
         ),
         (
           const AttendanceEntry(
@@ -89,7 +89,7 @@ void main() {
             timeInMinutes: hm(10, 0),
             timeOutMinutes: hm(17, 0),
           ),
-          '6.00',
+          '6.0',
         ),
         (
           const AttendanceEntry(
@@ -111,7 +111,7 @@ void main() {
       }
     });
 
-    test('lunch break toggle OFF includes full 9.00 hours for 8:00-5:00', () {
+    test('lunch break toggle OFF includes full 9.0 hours for 8:00-5:00', () {
       const noLunchSettings = OjtSettings(deductLunchBreak: false);
       final entry = AttendanceEntry(
         dateKey: '2026-12-01',
@@ -119,10 +119,10 @@ void main() {
         timeOutMinutes: hm(17, 0),
       );
       final hrs = HoursCalculator.computeDecimalHours(entry, noLunchSettings);
-      expect(HoursCalculator.formatDecimalHours(hrs), '9.00');
+      expect(HoursCalculator.formatDecimalHours(hrs), '9.0');
     });
 
-    test('round vs truncate mode on 8:05-5:00 (7h 55m)', () {
+    test('whole-hour floor vs round mode on 8:05-5:00 (7h 55m)', () {
       final entry = AttendanceEntry(
         dateKey: '2026-12-02',
         timeInMinutes: hm(8, 5),
@@ -136,11 +136,12 @@ void main() {
         entry,
         const OjtSettings(roundingMode: HoursRoundingMode.round),
       );
-      expect(HoursCalculator.formatDecimalHours(truncated), '7.91');
-      expect(HoursCalculator.formatDecimalHours(rounded), '7.92');
+      expect(HoursCalculator.formatDecimalHours(truncated), '7.0');
+      expect(HoursCalculator.formatDecimalHours(rounded), '8.0');
     });
 
-    test('exact elapsed mode without shift clamping', () {
+    test('exact elapsed mode without shift clamping and strictly .0 formatting',
+        () {
       const exactSettings = OjtSettings(
         useShiftClamping: false,
         deductLunchBreak: true,
@@ -151,7 +152,19 @@ void main() {
         timeOutMinutes: hm(17, 30),
       );
       final hrs = HoursCalculator.computeDecimalHours(entry, exactSettings);
-      expect(HoursCalculator.formatDecimalHours(hrs), '9.00');
+      expect(HoursCalculator.formatDecimalHours(hrs), '9.0');
+
+      for (int m = 1; m < 60; m++) {
+        final partial = AttendanceEntry(
+          dateKey: '2026-12-09',
+          timeInMinutes: hm(8, m),
+          timeOutMinutes: hm(17, 0),
+        );
+        final formatted = HoursCalculator.formatDecimalHours(
+          HoursCalculator.computeDecimalHours(partial, exactSettings),
+        );
+        expect(formatted, matches(RegExp(r'^\d+\.0$')));
+      }
     });
   });
 
@@ -252,6 +265,30 @@ void main() {
         DateTime(2026, 12, 9),
         DateTime(2026, 12, 10),
       ]);
+    });
+
+    test(
+        'Week 1 anchored at Dec 9 excludes Dec 7-8 even with phantom OT-only entry',
+        () {
+      const settings = OjtSettings(
+        ojtStartDate: '2026-12-09',
+        workDays: <int>[1, 2, 3, 4, 5],
+      );
+      final pair = WeekOrganizer.buildTwoWeekPair(
+        1,
+        settings,
+        attendanceMap: const <String, AttendanceEntry>{
+          '2026-12-07': AttendanceEntry(
+            dateKey: '2026-12-07',
+            plannedOtMinutes: 60,
+          ),
+        },
+      );
+      expect(pair.week1.effectiveStart, DateTime(2026, 12, 9));
+      expect(
+        pair.week1.dates.any((d) => d.isBefore(DateTime(2026, 12, 9))),
+        isFalse,
+      );
     });
   });
 }

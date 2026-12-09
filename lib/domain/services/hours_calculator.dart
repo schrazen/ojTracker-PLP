@@ -74,17 +74,17 @@ class HoursCalculator {
     final safeHours = math.max(0.0, hours);
     switch (mode) {
       case HoursRoundingMode.truncate:
-        // Tiny epsilon prevents floating-point underflow on exact integers like 8.00.
-        return ((safeHours * 100.0) + 1e-9).floor() / 100.0;
+        // Tiny epsilon prevents floating-point underflow on exact integers like 8.0.
+        return (safeHours + 1e-9).floorToDouble();
       case HoursRoundingMode.round:
-        return (safeHours * 100.0).round() / 100.0;
+        return (safeHours + 1e-9).roundToDouble();
     }
   }
 
-  /// Formats decimal hours as `8.00` or `-` when `null`.
+  /// Formats whole rendered hours as `8.0` or `-` when `null`.
   static String formatDecimalHours(double? hours) {
     if (hours == null) return '-';
-    return hours.toStringAsFixed(2);
+    return hours.toStringAsFixed(1);
   }
 
   /// Formats minutes from midnight in 12-hour short form without AM/PM,

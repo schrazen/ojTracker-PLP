@@ -149,9 +149,17 @@ class MinimalToggle extends StatelessWidget {
           child: Container(
             width: 16,
             height: 16,
-            decoration: const BoxDecoration(
-              color: Colors.white,
+            decoration: BoxDecoration(
+              color: value
+                  ? p.onAccent
+                  : (p.brightness == Brightness.dark
+                      ? p.primaryText
+                      : Colors.white),
               shape: BoxShape.circle,
+              border: Border.all(
+                color: value ? p.accent : p.border,
+                width: 0.5,
+              ),
             ),
           ),
         ),
@@ -184,37 +192,39 @@ class MinimalActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final bgColor = isPrimaryActive ? p.accent : p.lightAccent;
-    final fgColor = isPrimaryActive ? p.onAccent : p.textTertiary;
+    final bgColor = isPrimaryActive ? p.accent : p.surfaceSecondary;
+    final fgColor = isPrimaryActive ? p.onAccent : p.textSecondary;
 
-    final box = Opacity(
-      opacity: isPrimaryActive ? 1.0 : 0.65,
-      child: Container(
-        height: height,
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(borderRadius),
-          border: isPrimaryActive
-              ? null
-              : Border.all(color: p.border, width: 1),
-          boxShadow: isPrimaryActive
-              ? <BoxShadow>[
-                  BoxShadow(
-                    color: p.accentShadow,
-                    blurRadius: 25,
-                    offset: const Offset(0, 10),
-                    spreadRadius: -5,
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Icon(icon, color: fgColor, size: fontSize + 2),
-            const SizedBox(width: 12),
-            Text(
+    final box = Container(
+      height: height,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: isPrimaryActive
+            ? null
+            : Border.all(color: p.border, width: 1),
+        boxShadow: isPrimaryActive
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: p.accentShadow,
+                  blurRadius: 25,
+                  offset: const Offset(0, 10),
+                  spreadRadius: -5,
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Icon(icon, color: fgColor, size: fontSize + 2),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: fontSize,
@@ -222,8 +232,8 @@ class MinimalActionButton extends StatelessWidget {
                 color: fgColor,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
 
@@ -287,6 +297,115 @@ class MinimalPageHeader extends StatelessWidget {
             ),
           ),
           if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+/// Centered subtle drag handle for modal bottom sheets.
+class MinimalSheetHandle extends StatelessWidget {
+  const MinimalSheetHandle({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Center(
+      child: Container(
+        width: 36,
+        height: 4,
+        decoration: BoxDecoration(
+          color: p.border,
+          borderRadius: BorderRadius.circular(9999),
+        ),
+      ),
+    );
+  }
+}
+
+/// Consistent page header featuring an inline bordered dropdown pill and
+/// optional right-aligned badge/trailing widget.
+class MinimalDropdownHeader<T> extends StatelessWidget {
+  const MinimalDropdownHeader({
+    super.key,
+    required this.topLabel,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.trailing,
+  });
+
+  final String topLabel;
+  final T value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?> onChanged;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  topLabel.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1.1,
+                    color: p.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surfaceSecondary,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<T>(
+                      value: value,
+                      dropdownColor: p.background,
+                      isDense: true,
+                      isExpanded: true,
+                      icon: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: p.primaryText,
+                        size: 20,
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'PlusJakartaSans',
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: p.primaryText,
+                      ),
+                      items: items,
+                      onChanged: onChanged,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) ...<Widget>[
+            const SizedBox(width: 10),
+            Flexible(flex: 2, child: trailing!),
+          ],
         ],
       ),
     );

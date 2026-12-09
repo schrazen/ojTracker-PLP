@@ -20,16 +20,48 @@ class ProgressView extends StatefulWidget {
 
 class _ProgressViewState extends State<ProgressView> {
   late int _selectedWeek;
+  String? _lastStartDate;
 
   @override
   void initState() {
     super.initState();
-    _selectedWeek = widget.viewModel.currentWeekNumber();
+    _syncToCurrentStart();
+  }
+
+  void _syncToCurrentStart() {
+    _lastStartDate = widget.viewModel.settings.ojtStartDate;
+    final maxWeeks = widget.viewModel.maxSelectableWeek;
+    _selectedWeek = widget.viewModel.currentWeekNumber().clamp(1, maxWeeks);
+  }
+
+  Future<void> _handleRefresh() async {
+    await widget.viewModel.refresh();
+    if (mounted) {
+      setState(() => _syncToCurrentStart());
+    }
+  }
+
+  Future<void> _pickAndAddEntry(BuildContext context) async {
+    final initial = widget.viewModel.buildWeek(_selectedWeek).effectiveStart;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked != null && context.mounted) {
+      final key = PhHolidayCalendar.toDateKey(picked);
+      await _openEditor(context, picked, widget.viewModel.progressMap[key]);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final currentStart = widget.viewModel.settings.ojtStartDate;
+    if (_lastStartDate != currentStart) {
+      _syncToCurrentStart();
+    }
     final maxWeeks = widget.viewModel.maxSelectableWeek;
     if (_selectedWeek > maxWeeks) _selectedWeek = maxWeeks;
     final week = widget.viewModel.buildWeek(_selectedWeek);
@@ -40,91 +72,50 @@ class _ProgressViewState extends State<ProgressView> {
       bottom: false,
       child: Column(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        'WEEKLY PROGRESS',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.4,
-                          color: p.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.surfaceSecondary,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<int>(
-                            value: _selectedWeek,
-                            dropdownColor: p.background,
-                            isDense: true,
-                            icon: Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              color: p.primaryText,
-                              size: 20,
-                            ),
-                            style: TextStyle(
-                              fontFamily: 'PlusJakartaSans',
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              color: p.primaryText,
-                            ),
-                            items: List<DropdownMenuItem<int>>.generate(
-                              maxWeeks,
-                              (i) {
-                                final w = i + 1;
-                                return DropdownMenuItem<int>(
-                                  value: w,
-                                  child: Text('Week $w'),
-                                );
-                              },
-                            ),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setState(() => _selectedWeek = val);
-                              }
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+          MinimalDropdownHeader<int>(
+            topLabel: 'WEEKLY PROGRESS',
+            value: _selectedWeek,
+            items: List<DropdownMenuItem<int>>.generate(
+              maxWeeks,
+              (i) {
+                final w = i + 1;
+                return DropdownMenuItem<int>(
+                  value: w,
                   child: Text(
-                    rangeLabel,
-                    style: TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: p.textSecondary,
-                    ),
+                    'Week $w',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                );
+              },
+            ),
+            onChanged: (val) {
+              if (val != null) {
+                setState(() => _selectedWeek = val);
+              }
+            },
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: p.surfaceSecondary,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.border),
+              ),
+              child: Text(
+                rangeLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: p.textSecondary,
                 ),
-              ],
+              ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
             child: Row(
               children: <Widget>[
                 Expanded(
@@ -132,21 +123,12 @@ class _ProgressViewState extends State<ProgressView> {
                     onPressed: _selectedWeek > 1
                         ? () => setState(() => _selectedWeek--)
                         : null,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: p.primaryText,
-                      side: BorderSide(color: p.border),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      textStyle: const TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
                     icon: const Icon(Icons.chevron_left_rounded, size: 18),
-                    label: const Text('Previous'),
+                    label: const Text(
+                      'Previous',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -155,23 +137,16 @@ class _ProgressViewState extends State<ProgressView> {
                     onPressed: _selectedWeek < maxWeeks
                         ? () => setState(() => _selectedWeek++)
                         : null,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: p.primaryText,
-                      side: BorderSide(color: p.border),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      textStyle: const TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
                     child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
-                        Text('Next'),
+                        Flexible(
+                          child: Text(
+                            'Next',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                         SizedBox(width: 6),
                         Icon(Icons.chevron_right_rounded, size: 18),
                       ],
@@ -181,9 +156,43 @@ class _ProgressViewState extends State<ProgressView> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickAndAddEntry(context),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text(
+                      'Add Entry',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
+                  onPressed: _handleRefresh,
+                  child: const Icon(Icons.refresh_rounded, size: 18),
+                ),
+              ],
+            ),
+          ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+            child: RefreshIndicator(
+              color: p.accentDark,
+              backgroundColor: p.background,
+              onRefresh: _handleRefresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
               children: week.dates.map((day) {
                 final key = PhHolidayCalendar.toDateKey(day);
                 final entry = widget.viewModel.progressMap[key];
@@ -201,28 +210,35 @@ class _ProgressViewState extends State<ProgressView> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: hasContent ? p.accent : p.border,
+                            Expanded(
+                              child: Row(
+                                children: <Widget>[
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: hasContent ? p.accent : p.border,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  DateFormat('EEEE, MMM d').format(day),
-                                  style: TextStyle(
-                                    fontFamily: 'PlusJakartaSans',
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: p.primaryText,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      DateFormat('EEEE, MMM d').format(day),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'PlusJakartaSans',
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.primaryText,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Icon(
                               hasContent
                                   ? Icons.edit_outlined
@@ -316,6 +332,7 @@ class _ProgressViewState extends State<ProgressView> {
                   ),
                 );
               }).toList(),
+              ),
             ),
           ),
         ],
@@ -356,6 +373,8 @@ class _ProgressViewState extends State<ProgressView> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                const MinimalSheetHandle(),
+                const SizedBox(height: 16),
                 const MinimalCardLabel('WEEKLY PROGRESS ENTRY'),
                 const SizedBox(height: 6),
                 Text(
@@ -399,8 +418,18 @@ class _ProgressViewState extends State<ProgressView> {
                 ),
                 const SizedBox(height: 18),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
                   children: <Widget>[
+                    if (existing != null && !existing.isEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          await widget.viewModel.deleteWeeklyProgress(
+                            PhHolidayCalendar.toDateKey(day),
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: const Text('Clear'),
+                      ),
+                    const Spacer(),
                     TextButton(
                       onPressed: () => Navigator.pop(ctx),
                       child: const Text('Cancel'),

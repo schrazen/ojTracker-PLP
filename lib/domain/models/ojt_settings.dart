@@ -9,11 +9,11 @@ enum OvertimeRule {
   String get label {
     switch (this) {
       case OvertimeRule.wholeHourOnly:
-        return 'Whole-hour OT blocks (matches sample)';
+        return 'Whole-hour OT blocks';
       case OvertimeRule.capAtRegular:
-        return 'Cap at shift end (no OT)';
+        return 'Cap at shift end';
       case OvertimeRule.exactMinutes:
-        return 'Count exact OT minutes';
+        return 'Exact OT minutes';
     }
   }
 
@@ -33,9 +33,9 @@ enum HoursRoundingMode {
   String get label {
     switch (this) {
       case HoursRoundingMode.truncate:
-        return 'Truncate to 2 decimals (7h55m -> 7.91)';
+        return 'Whole hour (floor, e.g. 7.0)';
       case HoursRoundingMode.round:
-        return 'Round to 2 decimals (7h55m -> 7.92)';
+        return 'Whole hour (round, e.g. 8.0)';
     }
   }
 
@@ -56,11 +56,11 @@ enum PdfPagePreset {
   String get label {
     switch (this) {
       case PdfPagePreset.folio:
-        return 'Folio / Long Bond (8.5" x 13")';
+        return 'Folio (8.5" × 13")';
       case PdfPagePreset.legal:
-        return 'Legal (8.5" x 14")';
+        return 'Legal (8.5" × 14")';
       case PdfPagePreset.letter:
-        return 'Letter / Short Bond (8.5" x 11")';
+        return 'Letter (8.5" × 11")';
     }
   }
 
@@ -80,9 +80,9 @@ enum NotificationMode {
   String get label {
     switch (this) {
       case NotificationMode.exactOnly:
-        return 'One-time (Exact Time-In / Time-Out only)';
+        return 'One-time (Exact time)';
       case NotificationMode.withPreReminders:
-        return 'Multiple (Pre-reminder soon + Exact time)';
+        return 'Multiple (Soon + Exact)';
     }
   }
 
@@ -181,6 +181,7 @@ class OjtSettings {
     this.pagePreset = PdfPagePreset.folio,
     this.useOfficialHeaderBanner = true,
     this.includeUnloggedHolidays = false,
+    this.exportLoggedDaysOnly = true,
     this.notificationsEnabled = false,
     this.notificationMode = NotificationMode.withPreReminders,
     this.preReminderMinutes = 15,
@@ -235,6 +236,7 @@ class OjtSettings {
   final PdfPagePreset pagePreset;
   final bool useOfficialHeaderBanner;
   final bool includeUnloggedHolidays;
+  final bool exportLoggedDaysOnly;
 
   final bool notificationsEnabled;
   final NotificationMode notificationMode;
@@ -302,6 +304,7 @@ class OjtSettings {
     PdfPagePreset? pagePreset,
     bool? useOfficialHeaderBanner,
     bool? includeUnloggedHolidays,
+    bool? exportLoggedDaysOnly,
     bool? notificationsEnabled,
     NotificationMode? notificationMode,
     int? preReminderMinutes,
@@ -346,6 +349,7 @@ class OjtSettings {
           useOfficialHeaderBanner ?? this.useOfficialHeaderBanner,
       includeUnloggedHolidays:
           includeUnloggedHolidays ?? this.includeUnloggedHolidays,
+      exportLoggedDaysOnly: exportLoggedDaysOnly ?? this.exportLoggedDaysOnly,
       notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
       notificationMode: notificationMode ?? this.notificationMode,
       preReminderMinutes: preReminderMinutes ?? this.preReminderMinutes,
@@ -388,6 +392,7 @@ class OjtSettings {
       'pagePreset': pagePreset.name,
       'useOfficialHeaderBanner': useOfficialHeaderBanner,
       'includeUnloggedHolidays': includeUnloggedHolidays,
+      'exportLoggedDaysOnly': exportLoggedDaysOnly,
       'notificationsEnabled': notificationsEnabled,
       'notificationMode': notificationMode.name,
       'preReminderMinutes': preReminderMinutes,
@@ -447,6 +452,8 @@ class OjtSettings {
           (map['useOfficialHeaderBanner'] as bool?) ?? true,
       includeUnloggedHolidays:
           (map['includeUnloggedHolidays'] as bool?) ?? false,
+      exportLoggedDaysOnly:
+          (map['exportLoggedDaysOnly'] as bool?) ?? true,
       notificationsEnabled: (map['notificationsEnabled'] as bool?) ?? false,
       notificationMode:
           NotificationMode.fromStorage(map['notificationMode'] as String?),

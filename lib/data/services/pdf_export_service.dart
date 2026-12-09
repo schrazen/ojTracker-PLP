@@ -114,16 +114,47 @@ class PdfExportService {
 
     final hasDateOverride =
         periodStartOverride != null || periodEndOverride != null;
-    final (List<DateTime> week1Dates, List<DateTime> week2Dates) =
+    final (List<DateTime> rawWeek1Dates, List<DateTime> rawWeek2Dates) =
         hasDateOverride
             ? WeekOrganizer.splitRangeIntoTwoWeekGroups(
                 start: periodStart,
                 end: periodEnd,
                 settings: settings,
-                loggedDateKeys: attendanceMap.keys.toSet(),
+                loggedDateKeys: attendanceMap.entries
+                    .where((e) => e.value.hasLoggedActivity)
+                    .map((e) => e.key)
+                    .toSet(),
                 customHolidays: customHolidays,
               )
             : (pair.week1.dates, pair.week2.dates);
+
+    final week1Dates = settings.exportLoggedDaysOnly
+        ? rawWeek1Dates
+            .where((d) =>
+                attendanceMap[PhHolidayCalendar.toDateKey(d)]
+                    ?.hasLoggedActivity ==
+                true)
+            .toList(growable: false)
+        : rawWeek1Dates;
+    final week2Dates = settings.exportLoggedDaysOnly
+        ? rawWeek2Dates
+            .where((d) =>
+                attendanceMap[PhHolidayCalendar.toDateKey(d)]
+                    ?.hasLoggedActivity ==
+                true)
+            .toList(growable: false)
+        : rawWeek2Dates;
+
+    DateTime effectivePeriodStart = periodStart;
+    DateTime effectivePeriodEnd = periodEnd;
+    if (!hasDateOverride && settings.exportLoggedDaysOnly) {
+      final combined = <DateTime>[...week1Dates, ...week2Dates]
+        ..sort((a, b) => a.compareTo(b));
+      if (combined.isNotEmpty) {
+        effectivePeriodStart = combined.first;
+        effectivePeriodEnd = combined.last;
+      }
+    }
 
     final tableRows = <pw.TableRow>[
       _attendanceHeaderRow(),
@@ -229,8 +260,8 @@ class PdfExportService {
               ),
               pw.SizedBox(height: 6),
               _buildPeriodCoveredRow(
-                startText: _longDateFmt.format(periodStart),
-                endText: _longDateFmt.format(periodEnd),
+                startText: _longDateFmt.format(effectivePeriodStart),
+                endText: _longDateFmt.format(effectivePeriodEnd),
               ),
               pw.SizedBox(height: 6),
               _buildSingleFieldRow(
@@ -370,15 +401,34 @@ class PdfExportService {
 
     final hasDateOverride =
         periodStartOverride != null || periodEndOverride != null;
-    final activeDates = hasDateOverride
+    final rawActiveDates = hasDateOverride
         ? WeekOrganizer.buildDatesInRange(
             start: periodStart,
             end: periodEnd,
             settings: settings,
-            loggedDateKeys: progressMap.keys.toSet(),
+            loggedDateKeys: progressMap.entries
+                .where((e) => !e.value.isEmpty)
+                .map((e) => e.key)
+                .toSet(),
             customHolidays: customHolidays,
           )
         : week.dates;
+
+    final activeDates = settings.exportLoggedDaysOnly
+        ? rawActiveDates.where((d) {
+            final entry = progressMap[PhHolidayCalendar.toDateKey(d)];
+            return entry != null && !entry.isEmpty;
+          }).toList(growable: false)
+        : rawActiveDates;
+
+    DateTime effectivePeriodStart = periodStart;
+    DateTime effectivePeriodEnd = periodEnd;
+    if (!hasDateOverride &&
+        settings.exportLoggedDaysOnly &&
+        activeDates.isNotEmpty) {
+      effectivePeriodStart = activeDates.first;
+      effectivePeriodEnd = activeDates.last;
+    }
 
     final tableRows = <pw.TableRow>[
       _progressHeaderRow(),
@@ -441,8 +491,8 @@ class PdfExportService {
           ),
           pw.SizedBox(height: 6),
           _buildPeriodCoveredRow(
-            startText: _longDateFmt.format(periodStart),
-            endText: _longDateFmt.format(periodEnd),
+            startText: _longDateFmt.format(effectivePeriodStart),
+            endText: _longDateFmt.format(effectivePeriodEnd),
           ),
           pw.SizedBox(height: 6),
           _buildSingleFieldRow(

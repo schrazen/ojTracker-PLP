@@ -22,16 +22,56 @@ class AttendanceView extends StatefulWidget {
 
 class _AttendanceViewState extends State<AttendanceView> {
   late int _selectedPairIndex;
+  String? _lastStartDate;
 
   @override
   void initState() {
     super.initState();
-    _selectedPairIndex = (widget.viewModel.currentWeekNumber() + 1) ~/ 2;
+    _syncToCurrentStart();
+  }
+
+  void _syncToCurrentStart() {
+    _lastStartDate = widget.viewModel.settings.ojtStartDate;
+    final maxPairs = widget.viewModel.maxSelectablePair;
+    final target = (widget.viewModel.currentWeekNumber() + 1) ~/ 2;
+    _selectedPairIndex = target.clamp(1, maxPairs);
+  }
+
+  Future<void> _handleRefresh() async {
+    await widget.viewModel.refresh();
+    if (mounted) {
+      setState(() => _syncToCurrentStart());
+    }
+  }
+
+  Future<void> _pickAndAddEntry(BuildContext context) async {
+    final initial = widget.viewModel
+        .buildTwoWeekPair(_selectedPairIndex)
+        .week1
+        .effectiveStart;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked != null && context.mounted) {
+      await showAttendanceEditorSheet(
+        context: context,
+        viewModel: widget.viewModel,
+        date: picked,
+        detectedHoliday: widget.viewModel.lookupHoliday(picked),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final currentStart = widget.viewModel.settings.ojtStartDate;
+    if (_lastStartDate != currentStart) {
+      _syncToCurrentStart();
+    }
     final maxPairs = widget.viewModel.maxSelectablePair;
     if (_selectedPairIndex > maxPairs) _selectedPairIndex = maxPairs;
     final pair = widget.viewModel.buildTwoWeekPair(_selectedPairIndex);
@@ -41,101 +81,54 @@ class _AttendanceViewState extends State<AttendanceView> {
       bottom: false,
       child: Column(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        '2-WEEK ATTENDANCE',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.1,
-                          color: p.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.surfaceSecondary,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<int>(
-                            value: _selectedPairIndex,
-                            dropdownColor: p.background,
-                            isDense: true,
-                            icon: Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              color: p.primaryText,
-                              size: 20,
-                            ),
-                            style: TextStyle(
-                              fontFamily: 'PlusJakartaSans',
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              color: p.primaryText,
-                            ),
-                            items: List<DropdownMenuItem<int>>.generate(
-                              maxPairs,
-                              (i) {
-                                final idx = i + 1;
-                                final w1 = (idx - 1) * 2 + 1;
-                                final w2 = w1 + 1;
-                                return DropdownMenuItem<int>(
-                                  value: idx,
-                                  child: Text('Weeks $w1-$w2'),
-                                );
-                              },
-                            ),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setState(() => _selectedPairIndex = val);
-                              }
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: p.primaryText,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
+          MinimalDropdownHeader<int>(
+            topLabel: '2-WEEK ATTENDANCE',
+            value: _selectedPairIndex,
+            items: List<DropdownMenuItem<int>>.generate(
+              maxPairs,
+              (i) {
+                final idx = i + 1;
+                final w1 = (idx - 1) * 2 + 1;
+                final w2 = w1 + 1;
+                return DropdownMenuItem<int>(
+                  value: idx,
                   child: Text(
-                    '${HoursCalculator.formatDecimalHours(pairTotal)} hrs',
-                    style: TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: p.onPrimaryPill,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
+                    'Weeks $w1-$w2',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                );
+              },
+            ),
+            onChanged: (val) {
+              if (val != null) {
+                setState(() => _selectedPairIndex = val);
+              }
+            },
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: p.primaryText,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                '${HoursCalculator.formatDecimalHours(pairTotal)} hrs',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: p.onPrimaryPill,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
             child: Row(
               children: <Widget>[
                 Expanded(
@@ -144,7 +137,11 @@ class _AttendanceViewState extends State<AttendanceView> {
                         ? () => setState(() => _selectedPairIndex--)
                         : null,
                     icon: const Icon(Icons.chevron_left_rounded, size: 18),
-                    label: const Text('Previous'),
+                    label: const Text(
+                      'Previous',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -156,7 +153,13 @@ class _AttendanceViewState extends State<AttendanceView> {
                     child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
-                        Text('Next'),
+                        Flexible(
+                          child: Text(
+                            'Next',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                         SizedBox(width: 6),
                         Icon(Icons.chevron_right_rounded, size: 18),
                       ],
@@ -166,9 +169,43 @@ class _AttendanceViewState extends State<AttendanceView> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickAndAddEntry(context),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text(
+                      'Add Entry',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
+                  onPressed: _handleRefresh,
+                  child: const Icon(Icons.refresh_rounded, size: 18),
+                ),
+              ],
+            ),
+          ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+            child: RefreshIndicator(
+              color: p.accentDark,
+              backgroundColor: p.background,
+              onRefresh: _handleRefresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
               children: <Widget>[
                 _WeekSectionHeader(
                   title: 'Week ${pair.week1.weekNumber}',
@@ -226,6 +263,7 @@ class _AttendanceViewState extends State<AttendanceView> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
         ],
@@ -252,13 +290,18 @@ class _WeekSectionHeader extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
           MinimalCardLabel(title, color: p.textSecondary),
-          Text(
-            rangeText,
-            style: TextStyle(
-              fontFamily: 'PlusJakartaSans',
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: p.textSecondary,
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              rangeText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: p.textSecondary,
+              ),
             ),
           ),
         ],

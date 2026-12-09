@@ -141,7 +141,10 @@ class WeekOrganizer {
     final safePair = pairIndex < 1 ? 1 : pairIndex;
     final firstWeekNum = (safePair - 1) * 2 + 1;
     final secondWeekNum = firstWeekNum + 1;
-    final loggedKeys = attendanceMap.keys.toSet();
+    final loggedKeys = attendanceMap.entries
+        .where((e) => e.value.hasLoggedActivity)
+        .map((e) => e.key)
+        .toSet();
 
     return OjtTwoWeekPair(
       pairIndex: safePair,
