@@ -4,21 +4,24 @@ Offline-first Flutter Android app for tracking OJT attendance, overtime targets,
 
 ## Download & Install (Android)
 
-Download the latest signed APK from [**GitHub Releases**](https://github.com/schrazen/ojTracker/releases/latest) (`ojTracker-v1.1.0.apk`):
+Download the latest signed APK from [**GitHub Releases**](https://github.com/schrazen/ojTracker-PLP/releases/latest) (`ojTracker-v1.2.0.apk`):
 
-1. Download `ojTracker-v1.1.0.apk` on your Android phone.
+1. Download `ojTracker-v1.2.0.apk` on your Android phone.
 2. Open the downloaded file and allow **Install unknown apps** for your browser or file manager if prompted.
 3. If Google Play Protect prompts with *"Unrecognized developer"*, tap **More details -> Install anyway**.
+4. Upgrading over an existing release install keeps all your logged hours, progress reports, and settings intact. You can check for newer releases directly in **Settings -> App & Updates -> Check for Updates**.
 
 ## Features
 
-- **Today View**: Live clock, quick Time-In / Time-Out actions, shift countdown, and per-day or default planned Overtime (OT) target.
+- **Today View & Smart OJT Completion Forecast**: Live clock, quick Time-In / Time-Out actions, shift countdown, per-day or default planned Overtime (OT) targets, projected OJT finish date on the Goal card, and an interactive **Completion Planner** with What-If OT simulations.
 - **Time Guard Warnings**: Formal confirmation alerts for early, late, far-from-shift, holiday, or rest-day Time-In / Time-Out entries.
-- **Offline Philippine Holiday Calendar**: Holidays (such as Christmas) are exempted automatically from duty schedules unless you explicitly log hours on that day.
-- **Attendance & Weekly Progress**: Week-by-week attendance editor (Present, Absent, Holiday, custom time adjustments) and structured Weekly Progress entries.
-- **Folio PDF Export**: Generates printable `8.5" x 13"` Daily Attendance and Weekly Progress PDFs with 1-inch margins and official PLP / CCS headers, ready to preview or share.
-- **Offline Shift Notifications**: Customizable local reminders (`Exact time only` or `Pre-reminder soon + Exact time`) with Time-In, Time-Out, and OT adjustments.
-- **Minimalist Themes**: 6 curated neutral light and dark themes (Sage & Cream, Slate & Mist, Warm Stone, Monochrome Ink, Charcoal Sage, Espresso Clay) with `PlusJakartaSans` typography.
+- **Offline Philippine Holiday Calendar**: Holidays (such as Christmas) are exempted automatically from duty schedules unless you explicitly log hours on that day, plus full CRUD for custom holidays and skipped dates.
+- **Attendance, Post-Time-Out Duties & Reusable Chips**: Week-by-week attendance editor (Present, Absent, Holiday, Rest Day, custom time adjustments, or remove non-holiday days), a `Log Duties` prompt right after Time-Out, and saved **Quick Duty Chips** in Weekly Progress.
+- **Folio PDF Export & Full OJT Compilation**: Generates printable `8.5" x 13"` Folio (plus Legal and Letter) Daily Attendance and Weekly Progress PDFs with 1-inch margins, official PLP / CCS headers, `Logged Days Only` filtering, and one-tap **Full OJT Compilation** of all weeks into a single PDF.
+- **Offline JSON Backup & Restore**: Export all logs, weekly progress, custom holidays, and settings to a `.json` file via Android Share, or restore via file picker or pasted JSON with a pre-restore preview.
+- **Offline Shift Notifications & Pinned On-Duty Status**: Customizable local reminders (`One-time` or `Pre-reminder + Exact time`), optional **Strict Exact-Time Reminders**, and a quiet ongoing **On Duty** chronometer notification while clocked in.
+- **In-App Check for Updates**: On-demand release checker against `schrazen/ojTracker-PLP` GitHub Releases with release notes, APK size, and one-tap download link.
+- **Minimalist Themes**: 6 curated neutral light and dark themes (Sage & Cream, Slate & Mist, Warm Stone, Monochrome Ink, Charcoal Sage, Espresso Clay) with `PlusJakartaSans` typography and adaptive status bar icons.
 
 ## Development & Release Build
 
