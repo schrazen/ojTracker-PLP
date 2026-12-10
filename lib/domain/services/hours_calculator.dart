@@ -167,6 +167,34 @@ class HoursCalculator {
     return '$hour12:$mm';
   }
 
+  /// Physical target Time-Out minutes for a shift. Under 2x OT credit, the
+  /// required physical overtime stay is half of [plannedOtMinutes].
+  static int physicalTargetOutMinutes({
+    required OjtSettings settings,
+    required int plannedOtMinutes,
+    bool isDoubleOt = false,
+  }) {
+    final safeOt = math.max(0, plannedOtMinutes);
+    if (!isDoubleOt || safeOt <= 0) {
+      return settings.shiftEndMinutes + safeOt;
+    }
+    return settings.shiftEndMinutes + (safeOt ~/ 2);
+  }
+
+  /// Computes natural shifted Time-Out minutes (`max(targetEnd, now + bonus)`)
+  /// so clocking out under 2x OT preserves full credited hours without
+  /// unnatural exact `:00` timestamps when staying a few minutes past leave time.
+  static int computeCreditedTimeOutMinutes({
+    required int nowMinutes,
+    required OjtSettings settings,
+    required int plannedOtMinutes,
+  }) {
+    final safeOt = math.max(0, plannedOtMinutes);
+    final targetEnd = settings.shiftEndMinutes + safeOt;
+    final bonus = safeOt > 0 ? (safeOt - (safeOt ~/ 2)) : 0;
+    return math.max(targetEnd, nowMinutes + bonus).clamp(0, 1439);
+  }
+
   /// Formats minutes from midnight with AM/PM for UI clarity.
   static String formatTimeWithPeriod(int? minutes) {
     if (minutes == null) return '--:--';

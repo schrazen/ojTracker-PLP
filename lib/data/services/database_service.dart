@@ -9,7 +9,7 @@ import '../../domain/models/weekly_progress_entry.dart';
 /// custom holiday persistence.
 class DatabaseService {
   static const _dbName = 'ojt_tracker.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   static const _attendanceTable = 'attendance_entries';
   static const _progressTable = 'weekly_progress_entries';
@@ -33,6 +33,7 @@ class DatabaseService {
             time_out_minutes INTEGER,
             manual_hours_override REAL,
             planned_ot_minutes INTEGER NOT NULL DEFAULT 0,
+            is_double_ot INTEGER NOT NULL DEFAULT 0,
             note TEXT NOT NULL DEFAULT ''
           )
         ''');
@@ -58,6 +59,11 @@ class DatabaseService {
         if (oldVersion < 2) {
           await db.execute(
             'ALTER TABLE $_attendanceTable ADD COLUMN planned_ot_minutes INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE $_attendanceTable ADD COLUMN is_double_ot INTEGER NOT NULL DEFAULT 0',
           );
         }
       },

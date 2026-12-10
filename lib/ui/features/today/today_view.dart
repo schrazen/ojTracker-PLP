@@ -29,6 +29,12 @@ class TodayView extends StatefulWidget {
   State<TodayView> createState() => _TodayViewState();
 }
 
+enum _TimeOutChoice {
+  creditedTarget,
+  actualTime,
+  cancel,
+}
+
 class _TodayViewState extends State<TodayView> {
   late DateTime _now;
   Timer? _clockTimer;
@@ -71,29 +77,89 @@ class _TodayViewState extends State<TodayView> {
     BuildContext context,
     DateTime now,
     int plannedOtMinutes,
+    bool isDoubleOt,
   ) async {
+    final settings = widget.viewModel.settings;
     final guard = TimeGuardService.evaluateTimeOut(
       now: now,
-      settings: widget.viewModel.settings,
+      settings: settings,
+      plannedOtMinutes: plannedOtMinutes,
+      isDoubleOt: isDoubleOt,
+    );
+    final nowMins = now.hour * 60 + now.minute;
+    final creditedMins = HoursCalculator.computeCreditedTimeOutMinutes(
+      nowMinutes: nowMins,
+      settings: settings,
       plannedOtMinutes: plannedOtMinutes,
     );
-    if (guard.requiresPrompt) {
+
+    int? overrideMins;
+    bool usedCreditedOut = false;
+
+    if (guard.requiresPrompt && guard.isEarlyTimeOut && plannedOtMinutes > 0) {
+      final key = PhHolidayCalendar.toDateKey(now);
+      final baseEntry = widget.viewModel.attendanceMap[key] ??
+          AttendanceEntry(
+            dateKey: key,
+            status: AttendanceStatus.present,
+            timeInMinutes: nowMins,
+          );
+      final creditedHrs = widget.viewModel.computeHours(
+        baseEntry.copyWith(
+          status: AttendanceStatus.present,
+          timeOutMinutes: creditedMins,
+        ),
+      );
+      final actualHrs = widget.viewModel.computeHours(
+        baseEntry.copyWith(
+          status: AttendanceStatus.present,
+          timeOutMinutes: nowMins,
+        ),
+      );
+      final choice = await _showEarlyTimeOutOptionsDialog(
+        context: context,
+        guard: guard,
+        creditedMinutes: creditedMins,
+        actualMinutes: nowMins,
+        creditedHours: creditedHrs,
+        actualHours: actualHrs,
+      );
+      if (choice == _TimeOutChoice.cancel) return;
+      if (choice == _TimeOutChoice.creditedTarget) {
+        overrideMins = creditedMins;
+        usedCreditedOut = true;
+      } else {
+        overrideMins = nowMins;
+      }
+    } else if (guard.requiresPrompt) {
       final confirmed = await _showGuardDialog(context, guard);
       if (!confirmed) return;
+      if (isDoubleOt && plannedOtMinutes > 0) {
+        overrideMins = creditedMins;
+        usedCreditedOut = true;
+      }
+    } else if (isDoubleOt && plannedOtMinutes > 0) {
+      overrideMins = creditedMins;
+      usedCreditedOut = true;
     }
-    await widget.viewModel.timeOutNow(now);
+
+    await widget.viewModel.timeOutNow(now, overrideMins);
     if (!context.mounted) return;
     final key = PhHolidayCalendar.toDateKey(now);
     final updated = widget.viewModel.attendanceMap[key];
+    final loggedMins = updated?.timeOutMinutes ?? (overrideMins ?? nowMins);
     final hrs = updated != null ? widget.viewModel.computeHours(updated) : null;
     final hrsText = hrs != null
         ? ' (${HoursCalculator.formatDecimalHours(hrs)} hrs)'
         : '';
+    final snackText = usedCreditedOut && loggedMins != nowMins
+        ? 'Clocked out at ${HoursCalculator.formatTimeWithPeriod(nowMins)} · Logged ${HoursCalculator.formatTimeWithPeriod(loggedMins)}$hrsText'
+        : 'Clocked out$hrsText';
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text('Clocked out$hrsText'),
+        content: Text(snackText),
         action: widget.onOpenProgressForDate != null
             ? SnackBarAction(
                 label: 'Log Duties',
@@ -102,6 +168,97 @@ class _TodayViewState extends State<TodayView> {
             : null,
       ),
     );
+  }
+
+  Future<_TimeOutChoice> _showEarlyTimeOutOptionsDialog({
+    required BuildContext context,
+    required TimeGuardResult guard,
+    required int creditedMinutes,
+    required int actualMinutes,
+    required double? creditedHours,
+    required double? actualHours,
+  }) async {
+    final creditedHrsSuffix = creditedHours != null
+        ? ' · ${HoursCalculator.formatDecimalHours(creditedHours)} hrs'
+        : '';
+    final actualHrsSuffix = actualHours != null
+        ? ' · ${HoursCalculator.formatDecimalHours(actualHours)} hrs'
+        : '';
+
+    final choice = await showDialog<_TimeOutChoice>(
+      context: context,
+      builder: (ctx) {
+        final p = ctx.palette;
+        return AlertDialog(
+          title: Row(
+            children: <Widget>[
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: p.accentDark,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  guard.title,
+                  style: TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: p.primaryText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                guard.message,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  height: 1.45,
+                  color: p.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(ctx, _TimeOutChoice.creditedTarget),
+                child: Text(
+                  'Log Target Out (${HoursCalculator.formatTimeWithPeriod(creditedMinutes)}$creditedHrsSuffix)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx, _TimeOutChoice.actualTime),
+                child: Text(
+                  'Log Actual (${HoursCalculator.formatTimeWithPeriod(actualMinutes)}$actualHrsSuffix)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, _TimeOutChoice.cancel),
+              child: const Text('Cancel'),
+            ),
+          ],
+        );
+      },
+    );
+    return choice ?? _TimeOutChoice.cancel;
   }
 
   Future<bool> _showGuardDialog(
@@ -181,6 +338,8 @@ class _TodayViewState extends State<TodayView> {
     final weekNum = widget.viewModel.currentWeekNumber(now);
     final currentWeek = widget.viewModel.buildWeek(weekNum);
     final plannedOt = widget.viewModel.effectivePlannedOtForDate(now);
+    final isDoubleOt =
+        widget.viewModel.isDoubleOtForDate(now) && plannedOt > 0;
 
     final hasTimeIn = entry?.status == AttendanceStatus.present &&
         entry?.timeInMinutes != null;
@@ -277,8 +436,17 @@ class _TodayViewState extends State<TodayView> {
             ? 'Skipped Day'
             : (isWorkday ? 'Workday' : 'Rest Day'));
 
+    final physicalShiftEnd = HoursCalculator.physicalTargetOutMinutes(
+      settings: settings,
+      plannedOtMinutes: plannedOt,
+      isDoubleOt: isDoubleOt,
+    );
     final effectiveShiftEnd = settings.shiftEndMinutes + plannedOt;
-    final otLabel = plannedOt > 0 ? ' (+${_formatOtShort(plannedOt)} OT)' : '';
+    final otLabel = plannedOt > 0
+        ? (isDoubleOt
+            ? ' (+${_formatOtShort(plannedOt)} 2× OT)'
+            : ' (+${_formatOtShort(plannedOt)} OT)')
+        : '';
     final shiftSummary = settings.useShiftClamping
         ? 'Shift ${HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes)} – ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}$otLabel'
         : 'Exact Elapsed Time$otLabel';
@@ -546,7 +714,12 @@ class _TodayViewState extends State<TodayView> {
             icon: Icons.logout_rounded,
             isPrimaryActive: canTimeOut,
             onTap: canTimeOut
-                ? () => _handleTimeOutTap(context, now, plannedOt)
+                ? () => _handleTimeOutTap(
+                      context,
+                      now,
+                      plannedOt,
+                      isDoubleOt,
+                    )
                 : null,
           ),
           const SizedBox(height: 12),
@@ -721,9 +894,11 @@ class _TodayViewState extends State<TodayView> {
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
-                        plannedOt > 0
-                            ? 'Target Out: ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}'
-                            : 'Regular ${HoursCalculator.formatTimeWithPeriod(settings.shiftEndMinutes)}',
+                        isDoubleOt
+                            ? 'Leave ${HoursCalculator.formatTimeWithPeriod(physicalShiftEnd)} → ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}'
+                            : (plannedOt > 0
+                                ? 'Target Out: ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}'
+                                : 'Regular ${HoursCalculator.formatTimeWithPeriod(settings.shiftEndMinutes)}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -740,17 +915,49 @@ class _TodayViewState extends State<TodayView> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: const <MapEntry<int, String>>[
-                    MapEntry(0, 'Off'),
-                    MapEntry(60, '+1h'),
-                    MapEntry(120, '+2h'),
-                    MapEntry(180, '+3h'),
-                    MapEntry(240, '+4h'),
-                  ].map((opt) {
-                    final selected = plannedOt == opt.key;
-                    return GestureDetector(
-                      onTap: () => widget.viewModel.setTodayPlannedOt(
-                        opt.key,
+                  children: <Widget>[
+                    ...const <MapEntry<int, String>>[
+                      MapEntry(0, 'Off'),
+                      MapEntry(60, '+1h'),
+                      MapEntry(120, '+2h'),
+                      MapEntry(180, '+3h'),
+                      MapEntry(240, '+4h'),
+                    ].map((opt) {
+                      final selected = plannedOt == opt.key;
+                      return GestureDetector(
+                        onTap: () => widget.viewModel.setTodayPlannedOt(
+                          opt.key,
+                          now,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color:
+                                selected ? p.primaryText : p.surfaceSecondary,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: selected ? p.primaryText : p.border,
+                            ),
+                          ),
+                          child: Text(
+                            opt.value,
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color:
+                                  selected ? p.onPrimaryPill : p.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                    GestureDetector(
+                      onTap: () => widget.viewModel.setTodayDoubleOt(
+                        !isDoubleOt,
                         now,
                       ),
                       child: Container(
@@ -759,35 +966,35 @@ class _TodayViewState extends State<TodayView> {
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color:
-                              selected ? p.primaryText : p.surfaceSecondary,
+                          color: isDoubleOt ? p.accentDark : p.lightAccent,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: selected ? p.primaryText : p.border,
+                            color: isDoubleOt ? p.accentDark : p.border,
                           ),
                         ),
                         child: Text(
-                          opt.value,
+                          '2× OT',
                           style: TextStyle(
                             fontFamily: 'PlusJakartaSans',
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color:
-                                selected ? p.onPrimaryPill : p.textSecondary,
+                            color: isDoubleOt ? p.onPrimaryPill : p.accentDark,
                           ),
                         ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        plannedOt > 0
-                            ? 'Planned Today: +${_formatOtShort(plannedOt)}'
-                            : 'No overtime planned today',
+                        isDoubleOt
+                            ? '2× OT active · Leave ${_formatOtShort(plannedOt ~/ 2)} after shift'
+                            : (plannedOt > 0
+                                ? 'Planned Today: +${_formatOtShort(plannedOt)}'
+                                : 'No overtime planned today'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

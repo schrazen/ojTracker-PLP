@@ -33,6 +33,7 @@ void main() {
           timeInMinutes: 480,
           timeOutMinutes: 1080,
           plannedOtMinutes: 60,
+          isDoubleOt: true,
           note: 'First day OT',
         ),
         '2026-12-08': const AttendanceEntry(
@@ -88,6 +89,7 @@ void main() {
       expect(parsed.settings.themePreset, AppThemePreset.charcoalSageDark);
       expect(parsed.attendanceCount, 3);
       expect(parsed.attendance[0].plannedOtMinutes, 60);
+      expect(parsed.attendance[0].isDoubleOt, isTrue);
       expect(parsed.attendance[2].manualHoursOverride, 8.0);
       expect(parsed.progressCount, 1);
       expect(parsed.weeklyProgress.first.duties.length, 2);

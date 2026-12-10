@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ojt_tracker/domain/models/holiday_entry.dart';
 import 'package:ojt_tracker/domain/models/ojt_settings.dart';
+import 'package:ojt_tracker/domain/services/hours_calculator.dart';
 import 'package:ojt_tracker/domain/services/ph_holiday_calendar.dart';
 import 'package:ojt_tracker/domain/services/time_guard_service.dart';
 import 'package:ojt_tracker/domain/services/week_organizer.dart';
@@ -115,6 +116,66 @@ void main() {
         plannedOtMinutes: 120,
       );
       expect(onTimeOt.severity, TimeGuardSeverity.none);
+
+      // With 2x OT active on +2h OT, physical target is 6:00 PM (1080 mins).
+      expect(
+        HoursCalculator.physicalTargetOutMinutes(
+          settings: defaultSettings,
+          plannedOtMinutes: 120,
+          isDoubleOt: true,
+        ),
+        1080,
+      );
+
+      // Clocking out at 6:00 PM with 2x OT (+2h) -> on time (no early warning)
+      final onTimeDoubleOt = TimeGuardService.evaluateTimeOut(
+        now: DateTime(2026, 12, 9, 18, 0),
+        settings: defaultSettings,
+        plannedOtMinutes: 120,
+        isDoubleOt: true,
+      );
+      expect(onTimeDoubleOt.severity, TimeGuardSeverity.none);
+      expect(onTimeDoubleOt.isEarlyTimeOut, isFalse);
+
+      // Clocking out at 5:30 PM with 2x OT (+2h) -> early warning relative to 6:00 PM
+      final earlyDoubleOt = TimeGuardService.evaluateTimeOut(
+        now: DateTime(2026, 12, 9, 17, 30),
+        settings: defaultSettings,
+        plannedOtMinutes: 120,
+        isDoubleOt: true,
+      );
+      expect(earlyDoubleOt.severity, TimeGuardSeverity.confirm);
+      expect(earlyDoubleOt.isEarlyTimeOut, isTrue);
+      expect(earlyDoubleOt.message, contains('2x OT leave time'));
+
+      // Natural shifted Time-Out math: max(targetEnd, now + bonus)
+      // +2h OT: bonus = 60 mins; targetEnd = 1140 (7:00 PM)
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 18 * 60 + 3, // 6:03 PM
+          settings: defaultSettings,
+          plannedOtMinutes: 120,
+        ),
+        19 * 60 + 3, // 7:03 PM
+      );
+      // Leaving slightly early at 5:58 PM still snaps safely to 7:00 PM
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 17 * 60 + 58, // 5:58 PM
+          settings: defaultSettings,
+          plannedOtMinutes: 120,
+        ),
+        19 * 60, // 7:00 PM
+      );
+      // +1h OT: bonus = 30 mins; 5:34 PM -> 6:04 PM
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 17 * 60 + 34,
+          settings: defaultSettings,
+          plannedOtMinutes: 60,
+        ),
+        18 * 60 + 4,
+      );
     });
   });
 

@@ -14,6 +14,7 @@ enum TimeGuardSeverity {
 class TimeGuardResult {
   const TimeGuardResult({
     required this.severity,
+    this.isEarlyTimeOut = false,
     this.title = '',
     this.message = '',
     this.confirmLabel = 'Confirm',
@@ -23,6 +24,7 @@ class TimeGuardResult {
       TimeGuardResult(severity: TimeGuardSeverity.none);
 
   final TimeGuardSeverity severity;
+  final bool isEarlyTimeOut;
   final String title;
   final String message;
   final String confirmLabel;
@@ -115,23 +117,34 @@ class TimeGuardService {
     required DateTime now,
     required OjtSettings settings,
     required int plannedOtMinutes,
+    bool isDoubleOt = false,
   }) {
     if (!settings.enableTimeGuardWarnings) {
       return TimeGuardResult.ok;
     }
 
     final currentMins = now.hour * 60 + now.minute;
-    final targetEnd = settings.shiftEndMinutes + plannedOtMinutes;
-    final diff = currentMins - targetEnd;
-    final targetLabel = HoursCalculator.formatTimeWithPeriod(targetEnd);
+    final physicalTarget = HoursCalculator.physicalTargetOutMinutes(
+      settings: settings,
+      plannedOtMinutes: plannedOtMinutes,
+      isDoubleOt: isDoubleOt,
+    );
+    final creditedTarget =
+        settings.shiftEndMinutes + (plannedOtMinutes > 0 ? plannedOtMinutes : 0);
+    final diff = currentMins - physicalTarget;
+    final targetLabel = HoursCalculator.formatTimeWithPeriod(physicalTarget);
+    final creditedLabel = HoursCalculator.formatTimeWithPeriod(creditedTarget);
     final nowLabel = HoursCalculator.formatTimeWithPeriod(currentMins);
 
     if (diff < -15) {
       final otText = plannedOtMinutes > 0
-          ? ' (including ${_formatDuration(plannedOtMinutes)} planned OT)'
+          ? (isDoubleOt
+              ? ' (2x OT leave time for credited target $creditedLabel)'
+              : ' (including ${_formatDuration(plannedOtMinutes)} planned OT)')
           : '';
       return TimeGuardResult(
         severity: TimeGuardSeverity.confirm,
+        isEarlyTimeOut: true,
         title: 'Early Time-Out Confirmation',
         message:
             'Your current time ($nowLabel) is ${_formatDuration(diff.abs())} before your target Time-Out of $targetLabel$otText. Are you sure you want to record Time-Out now?',

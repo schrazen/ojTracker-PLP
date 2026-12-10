@@ -38,6 +38,7 @@ class AttendanceEntry {
     this.timeOutMinutes,
     this.manualHoursOverride,
     this.plannedOtMinutes = 0,
+    this.isDoubleOt = false,
     this.note = '',
   });
 
@@ -53,6 +54,9 @@ class AttendanceEntry {
 
   /// Planned overtime minutes for this specific date (`0` = regular shift).
   final int plannedOtMinutes;
+
+  /// Whether overtime is double-credited (physical stay is half of [plannedOtMinutes]).
+  final bool isDoubleOt;
   final String note;
 
   bool get hasBothTimes => timeInMinutes != null && timeOutMinutes != null;
@@ -76,6 +80,7 @@ class AttendanceEntry {
     double? manualHoursOverride,
     bool clearManualHoursOverride = false,
     int? plannedOtMinutes,
+    bool? isDoubleOt,
     String? note,
   }) {
     return AttendanceEntry(
@@ -89,6 +94,7 @@ class AttendanceEntry {
           ? null
           : (manualHoursOverride ?? this.manualHoursOverride),
       plannedOtMinutes: plannedOtMinutes ?? this.plannedOtMinutes,
+      isDoubleOt: isDoubleOt ?? this.isDoubleOt,
       note: note ?? this.note,
     );
   }
@@ -101,11 +107,13 @@ class AttendanceEntry {
       'time_out_minutes': timeOutMinutes,
       'manual_hours_override': manualHoursOverride,
       'planned_ot_minutes': plannedOtMinutes,
+      'is_double_ot': isDoubleOt ? 1 : 0,
       'note': note,
     };
   }
 
   factory AttendanceEntry.fromMap(Map<String, Object?> map) {
+    final rawDoubleOt = map['is_double_ot'];
     return AttendanceEntry(
       dateKey: map['date_key'] as String,
       status: AttendanceStatus.fromStorage(map['status'] as String?),
@@ -113,6 +121,7 @@ class AttendanceEntry {
       timeOutMinutes: (map['time_out_minutes'] as num?)?.toInt(),
       manualHoursOverride: (map['manual_hours_override'] as num?)?.toDouble(),
       plannedOtMinutes: (map['planned_ot_minutes'] as num?)?.toInt() ?? 0,
+      isDoubleOt: rawDoubleOt == true || ((rawDoubleOt as num?)?.toInt() ?? 0) == 1,
       note: (map['note'] as String?) ?? '',
     );
   }

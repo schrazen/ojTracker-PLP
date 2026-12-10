@@ -631,4 +631,68 @@ void main() {
     expect(find.text('All Daily Attendance (Compiled PDF)'), findsOneWidget);
     expect(find.text('All Weekly Progress (Compiled PDF)'), findsOneWidget);
   });
+
+  testWidgets('2x OT pill and Early Time-Out target choice dialog work properly',
+      (WidgetTester tester) async {
+    final repo = _InMemoryOjtRepository();
+    final vm = OjtViewModel(
+      repository: repo,
+      notificationService: NotificationService.disabled(),
+    );
+    await vm.initialize();
+
+    final now = DateTime.now();
+    // Set shift far enough ahead so current local time is guaranteed "early" (> 15 mins before target out).
+    final farShiftEnd = ((now.hour * 60 + now.minute) + 180).clamp(0, 1430);
+    final farShiftStart = (farShiftEnd - 540).clamp(0, 1400);
+    await vm.updateSettings(
+      vm.settings.copyWith(
+        shiftStartMinutes: farShiftStart,
+        shiftEndMinutes: farShiftEnd,
+        enableTimeGuardWarnings: true,
+      ),
+    );
+
+    await tester.pumpWidget(OjtTrackerApp(viewModel: vm));
+    await tester.pump();
+
+    // Tap 2x OT pill -> enables 2x OT and defaults planned OT to +2h (120m)
+    await tester.scrollUntilVisible(
+      find.text('OJT HOURS GOAL'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    expect(find.text('2× OT'), findsOneWidget);
+    await tester.tap(find.text('2× OT'));
+    await tester.pump();
+
+    expect(vm.isDoubleOtForDate(now), isTrue);
+    expect(vm.effectivePlannedOtForDate(now), 120);
+    expect(find.textContaining('2× OT active'), findsOneWidget);
+
+    // Time in early and then tap Time Out -> Early Time-Out offers both Target Out and Actual options
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 600));
+    await tester.pump();
+    await vm.timeInNow(now);
+    await tester.pump();
+
+    await tester.tap(find.text('Time Out'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Early Time-Out Confirmation'), findsOneWidget);
+    expect(find.textContaining('Log Target Out ('), findsOneWidget);
+    expect(find.textContaining('Log Actual ('), findsOneWidget);
+
+    await tester.tap(find.textContaining('Log Target Out ('));
+    await tester.pumpAndSettle();
+
+    final todayKey = PhHolidayCalendar.toDateKey(now);
+    final savedEntry = vm.attendanceMap[todayKey];
+    expect(savedEntry?.timeOutMinutes, isNotNull);
+    expect(
+      savedEntry!.timeOutMinutes!,
+      greaterThanOrEqualTo(farShiftEnd + 120),
+    );
+  });
 }

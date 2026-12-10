@@ -215,10 +215,22 @@ class NotificationService {
 
       // Schedule Time-Out notifications if not already timed out.
       if (settings.notifyTimeOut && entry?.timeOutMinutes == null) {
-        final effectiveEndMins = settings.shiftEndMinutes + plannedOt;
-        final targetOut = _dateAtMinutes(date, effectiveEndMins);
-        final outLabel = HoursCalculator.formatTimeWithPeriod(effectiveEndMins);
-        final otSuffix = plannedOt > 0 ? ' (with ${_formatOt(plannedOt)})' : '';
+        final isDoubleOt = entry?.isDoubleOt == true && plannedOt > 0;
+        final physicalEndMins = HoursCalculator.physicalTargetOutMinutes(
+          settings: settings,
+          plannedOtMinutes: plannedOt,
+          isDoubleOt: isDoubleOt,
+        );
+        final creditedEndMins = settings.shiftEndMinutes + plannedOt;
+        final targetOut = _dateAtMinutes(date, physicalEndMins);
+        final outLabel = HoursCalculator.formatTimeWithPeriod(physicalEndMins);
+        final creditedLabel =
+            HoursCalculator.formatTimeWithPeriod(creditedEndMins);
+        final otSuffix = plannedOt > 0
+            ? (isDoubleOt
+                ? ' (2x OT -> logs $creditedLabel)'
+                : ' (with ${_formatOt(plannedOt)})')
+            : '';
 
         if (settings.notificationMode == NotificationMode.withPreReminders &&
             settings.preReminderMinutes > 0) {
@@ -275,19 +287,29 @@ class NotificationService {
 
     final timeInMins = todayEntry.timeInMinutes!;
     final timeInDateTime = _dateAtMinutes(now, timeInMins);
-    final effectiveEndMins =
+    final isDoubleOt =
+        todayEntry.isDoubleOt && todayEntry.plannedOtMinutes > 0;
+    final physicalEndMins = HoursCalculator.physicalTargetOutMinutes(
+      settings: settings,
+      plannedOtMinutes: todayEntry.plannedOtMinutes,
+      isDoubleOt: isDoubleOt,
+    );
+    final creditedEndMins =
         settings.shiftEndMinutes + todayEntry.plannedOtMinutes;
     final inLabel = HoursCalculator.formatTimeWithPeriod(timeInMins);
-    final outLabel = HoursCalculator.formatTimeWithPeriod(effectiveEndMins);
-    final otSuffix = todayEntry.plannedOtMinutes > 0
-        ? ' (${_formatOt(todayEntry.plannedOtMinutes)})'
-        : '';
+    final physicalLabel =
+        HoursCalculator.formatTimeWithPeriod(physicalEndMins);
+    final creditedLabel =
+        HoursCalculator.formatTimeWithPeriod(creditedEndMins);
+    final body = isDoubleOt
+        ? 'Timed in at $inLabel · Leave $physicalLabel (2× OT → $creditedLabel)'
+        : 'Timed in at $inLabel · Target out $physicalLabel${todayEntry.plannedOtMinutes > 0 ? ' (${_formatOt(todayEntry.plannedOtMinutes)})' : ''}';
 
     try {
       await _plugin.show(
         _onDutyNotificationId,
         'On Duty · ojTracker',
-        'Timed in at $inLabel · Target out $outLabel$otSuffix',
+        body,
         NotificationDetails(
           android: AndroidNotificationDetails(
             _onDutyChannelId,

@@ -191,6 +191,11 @@ class OjtViewModel extends ChangeNotifier {
     return _settings.defaultPlannedOtMinutes;
   }
 
+  bool isDoubleOtForDate(DateTime date) {
+    final entry = _attendanceMap[PhHolidayCalendar.toDateKey(date)];
+    return entry?.isDoubleOt ?? false;
+  }
+
   Future<void> setTodayPlannedOt(int otMinutes, [DateTime? now]) async {
     final dt = now ?? DateTime.now();
     final key = PhHolidayCalendar.toDateKey(dt);
@@ -204,8 +209,35 @@ class OjtViewModel extends ChangeNotifier {
     }
     final updated = (existing ?? AttendanceEntry(dateKey: key)).copyWith(
       plannedOtMinutes: safeOt,
+      isDoubleOt: safeOt == 0 ? false : existing?.isDoubleOt,
     );
     await saveAttendance(updated);
+  }
+
+  Future<void> setTodayDoubleOt(bool enabled, [DateTime? now]) async {
+    final dt = now ?? DateTime.now();
+    final key = PhHolidayCalendar.toDateKey(dt);
+    final existing = _attendanceMap[key];
+    if (enabled) {
+      final int effectiveOt = (existing != null && existing.plannedOtMinutes > 0)
+          ? existing.plannedOtMinutes
+          : (_settings.defaultPlannedOtMinutes > 0
+              ? _settings.defaultPlannedOtMinutes
+              : 120);
+      final updated = (existing ?? AttendanceEntry(dateKey: key)).copyWith(
+        plannedOtMinutes: effectiveOt,
+        isDoubleOt: true,
+      );
+      await saveAttendance(updated);
+      return;
+    }
+
+    if (existing == null) return;
+    if (!existing.hasLoggedActivity && existing.plannedOtMinutes == 0) {
+      await deleteAttendance(key);
+      return;
+    }
+    await saveAttendance(existing.copyWith(isDoubleOt: false));
   }
 
   Future<void> timeInNow([DateTime? now]) async {
@@ -225,10 +257,11 @@ class OjtViewModel extends ChangeNotifier {
     await saveAttendance(updated);
   }
 
-  Future<void> timeOutNow([DateTime? now]) async {
+  Future<void> timeOutNow([DateTime? now, int? timeOutMinutesOverride]) async {
     final dt = now ?? DateTime.now();
     final key = PhHolidayCalendar.toDateKey(dt);
-    final minutes = dt.hour * 60 + dt.minute;
+    final minutes =
+        (timeOutMinutesOverride ?? (dt.hour * 60 + dt.minute)).clamp(0, 1439);
     final existing = _attendanceMap[key];
     final updated = (existing ??
             AttendanceEntry(
