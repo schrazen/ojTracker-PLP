@@ -21,24 +21,29 @@ void main() {
     });
 
     test('parses GitHub Releases JSON with APK asset and without APK asset', () {
+      expect(
+        UpdateCheckService.latestReleaseApiUrl,
+        'https://api.github.com/repos/schrazen/ojTracker-PLP/releases/latest',
+      );
       final withApk = UpdateCheckService.parseGithubReleaseJson(
         jsonEncode(<String, Object?>{
           'tag_name': 'v1.3.0',
           'name': 'ojTracker v1.3.0',
           'body': '- Added Check for Updates',
-          'html_url': 'https://github.com/schrazen/ojTracker/releases/tag/v1.3.0',
+          'html_url':
+              'https://github.com/schrazen/ojTracker-PLP/releases/tag/v1.3.0',
           'published_at': '2026-12-12T04:00:00Z',
           'assets': <Map<String, Object?>>[
             <String, Object?>{
               'name': 'checksums.txt',
               'browser_download_url':
-                  'https://github.com/schrazen/ojTracker/releases/download/v1.3.0/checksums.txt',
+                  'https://github.com/schrazen/ojTracker-PLP/releases/download/v1.3.0/checksums.txt',
               'size': 128,
             },
             <String, Object?>{
               'name': 'ojTracker-v1.3.0.apk',
               'browser_download_url':
-                  'https://github.com/schrazen/ojTracker/releases/download/v1.3.0/ojTracker-v1.3.0.apk',
+                  'https://github.com/schrazen/ojTracker-PLP/releases/download/v1.3.0/ojTracker-v1.3.0.apk',
               'size': 26900000,
             },
           ],
@@ -48,14 +53,15 @@ void main() {
       expect(withApk.version, '1.3.0');
       expect(
         withApk.apkDownloadUrl,
-        'https://github.com/schrazen/ojTracker/releases/download/v1.3.0/ojTracker-v1.3.0.apk',
+        'https://github.com/schrazen/ojTracker-PLP/releases/download/v1.3.0/ojTracker-v1.3.0.apk',
       );
       expect(withApk.apkSizeBytes, 26900000);
 
       final withoutApk = UpdateCheckService.parseGithubReleaseJson(
         jsonEncode(<String, Object?>{
           'tag_name': 'v1.2.1',
-          'html_url': 'https://github.com/schrazen/ojTracker/releases/tag/v1.2.1',
+          'html_url':
+              'https://github.com/schrazen/ojTracker-PLP/releases/tag/v1.2.1',
           'assets': <Object?>[],
         }),
       );

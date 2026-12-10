@@ -50,13 +50,13 @@ class AppUpdateCheckResult {
   final bool hasUpdate;
 }
 
-/// Checks `schrazen/ojTracker` GitHub Releases on demand using `dart:io`
+/// Checks `schrazen/ojTracker-PLP` GitHub Releases on demand using `dart:io`
 /// [HttpClient] and opens release/APK links natively on Android.
 class UpdateCheckService {
   const UpdateCheckService();
 
   static const String repoOwner = 'schrazen';
-  static const String repoName = 'ojTracker';
+  static const String repoName = 'ojTracker-PLP';
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
   static const String fallbackAppVersion = '1.2.0';
@@ -187,7 +187,7 @@ class UpdateCheckService {
     }
   }
 
-  /// Queries GitHub Releases for the latest release of `schrazen/ojTracker`.
+  /// Queries GitHub Releases for the latest release of `schrazen/ojTracker-PLP`.
   Future<AppUpdateCheckResult> checkForUpdates({
     String? currentVersionOverride,
   }) async {
