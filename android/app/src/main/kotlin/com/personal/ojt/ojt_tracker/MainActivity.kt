@@ -55,9 +55,9 @@ class MainActivity : FlutterActivity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0)
             }
-            info.versionName ?: "1.2.0"
+            info.versionName ?: "1.2.1"
         } catch (_: Exception) {
-            "1.2.0"
+            "1.2.1"
         }
     }
 

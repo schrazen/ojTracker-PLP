@@ -59,7 +59,7 @@ class UpdateCheckService {
   static const String repoName = 'ojTracker-PLP';
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
-  static const String fallbackAppVersion = '1.2.0';
+  static const String fallbackAppVersion = '1.2.1';
 
   static const MethodChannel _platformChannel =
       MethodChannel('com.personal.ojt.ojt_tracker/platform');
