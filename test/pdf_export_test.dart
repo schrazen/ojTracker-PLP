@@ -224,4 +224,48 @@ void main() {
       expect(ascii.decode(progEmpty.sublist(0, 5)), '%PDF-');
     }
   });
+
+  test('Daily Attendance MultiPage handles 30+ days and Unicode sanitization',
+      () async {
+    expect(
+      PdfExportService.sanitizePdfText(
+        'Peña — “Checked” ₱500 • done… → 🚀',
+      ),
+      'Peña - "Checked" PHP 500 - done... -> ',
+    );
+
+    final manyAttendance = <String, AttendanceEntry>{};
+    for (int i = 0; i < 30; i++) {
+      final dt = DateTime(2026, 12, 1 + i);
+      final key =
+          '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      manyAttendance[key] = const AttendanceEntry(
+        dateKey: '',
+        timeInMinutes: 480,
+        timeOutMinutes: 1020,
+      ).copyWith(dateKey: key);
+    }
+
+    final unicodeSettings = settings.copyWith(
+      familyName: 'Peña',
+      trainingPartner: 'Acme — “Pasig” Branch 🚀',
+      pagePreset: PdfPagePreset.letter,
+      exportLoggedDaysOnly: false,
+    );
+    final pair = WeekOrganizer.buildTwoWeekPair(
+      1,
+      unicodeSettings,
+      attendanceMap: manyAttendance,
+    );
+    final bytes = await service.buildDailyAttendancePdf(
+      settings: unicodeSettings,
+      pair: pair,
+      attendanceMap: manyAttendance,
+      periodStartOverride: DateTime(2026, 12, 1),
+      periodEndOverride: DateTime(2026, 12, 30),
+      loadAssetLogos: false,
+    );
+    expect(ascii.decode(bytes.sublist(0, 5)), '%PDF-');
+    expect(bytes.length, greaterThan(1500));
+  });
 }

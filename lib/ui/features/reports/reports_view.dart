@@ -29,6 +29,7 @@ class _ReportsViewState extends State<ReportsView> {
   late int _attendancePairIndex;
   late int _progressWeekNumber;
   String? _lastStartDate;
+  bool _isExporting = false;
 
   DateTime? _attendanceStartOverride;
   DateTime? _attendanceEndOverride;
@@ -672,24 +673,52 @@ class _ReportsViewState extends State<ReportsView> {
     required String title,
     required Future<Uint8List> Function() buildBytes,
   }) async {
-    final format = PdfExportService.resolvePageFormat(
-      widget.viewModel.settings.pagePreset,
-    );
-    await Printing.layoutPdf(
-      name: title,
-      format: format,
-      onLayout: (_) => buildBytes(),
-    );
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      final format = PdfExportService.resolvePageFormat(
+        widget.viewModel.settings.pagePreset,
+      );
+      await Printing.layoutPdf(
+        name: title,
+        format: format,
+        onLayout: (_) => buildBytes(),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to preview PDF: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
   }
 
   Future<void> _sharePdf({
     required String filename,
     required Future<Uint8List> Function() buildBytes,
   }) async {
-    final bytes = await buildBytes();
-    final tempDir = await getTemporaryDirectory();
-    final outFile = File(p.join(tempDir.path, filename));
-    await outFile.writeAsBytes(bytes, flush: true);
-    await Share.shareXFiles(<XFile>[XFile(outFile.path)], text: filename);
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      final bytes = await buildBytes();
+      final tempDir = await getTemporaryDirectory();
+      final outFile = File(p.join(tempDir.path, filename));
+      await outFile.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles(<XFile>[XFile(outFile.path)], text: filename);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to export PDF: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
   }
 }

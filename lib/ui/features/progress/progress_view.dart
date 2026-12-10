@@ -193,7 +193,22 @@ class _ProgressViewState extends State<ProgressView> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-              children: week.dates.map((day) {
+                children: week.dates.isEmpty
+                    ? <Widget>[
+                        MinimalCard(
+                          padding: const EdgeInsets.all(20),
+                          borderRadius: 24,
+                          child: Text(
+                            'No duty days scheduled for Week $_selectedWeek. Tap "Add Entry" to log a day manually.',
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 13,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ]
+                    : week.dates.map((day) {
                 final key = PhHolidayCalendar.toDateKey(day);
                 final entry = widget.viewModel.progressMap[key];
                 final hasContent = entry != null && !entry.isEmpty;

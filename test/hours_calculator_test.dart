@@ -166,6 +166,56 @@ void main() {
         expect(formatted, matches(RegExp(r'^\d+\.0$')));
       }
     });
+
+    test('computeLiveDecimalHours updates while On Duty before Time-Out', () {
+      final entry = AttendanceEntry(
+        dateKey: '2026-12-10',
+        timeInMinutes: hm(5, 57),
+      );
+      final now = DateTime(2026, 12, 10, 9, 6);
+
+      // With shift clamping at 8:00 AM: 9:06 - 8:00 = 1h 06m -> 1.0 hr
+      expect(
+        HoursCalculator.computeLiveElapsedMinutes(entry, now, defaultSettings),
+        66,
+      );
+      expect(
+        HoursCalculator.formatDecimalHours(
+          HoursCalculator.computeLiveDecimalHours(entry, now, defaultSettings),
+        ),
+        '1.0',
+      );
+
+      // Without shift clamping: 9:06 - 5:57 = 3h 09m -> 3.0 hrs
+      const exactSettings = OjtSettings(useShiftClamping: false);
+      expect(
+        HoursCalculator.computeLiveElapsedMinutes(entry, now, exactSettings),
+        189,
+      );
+      expect(
+        HoursCalculator.formatDecimalHours(
+          HoursCalculator.computeLiveDecimalHours(entry, now, exactSettings),
+        ),
+        '3.0',
+      );
+
+      // Future time-in safely returns 0.0 (does not roll over +24h)
+      final futureEntry = AttendanceEntry(
+        dateKey: '2026-12-10',
+        timeInMinutes: hm(10, 0),
+      );
+      expect(
+        HoursCalculator.formatDecimalHours(
+          HoursCalculator.computeLiveDecimalHours(
+              futureEntry, now, exactSettings),
+        ),
+        '0.0',
+      );
+      expect(HoursCalculator.formatTimeWithPeriod(hm(5, 57)), '5:57 AM');
+      expect(HoursCalculator.formatTimeWithPeriod(hm(12, 0)), '12:00 PM');
+      expect(HoursCalculator.formatTimeWithPeriod(hm(17, 15)), '5:15 PM');
+      expect(HoursCalculator.formatTimeWithPeriod(hm(0, 0)), '12:00 AM');
+    });
   });
 
   group('PhHolidayCalendar & WeekOrganizer', () {
@@ -289,6 +339,12 @@ void main() {
         pair.week1.dates.any((d) => d.isBefore(DateTime(2026, 12, 9))),
         isFalse,
       );
+    });
+
+    test('PhHolidayCalendar.parseDateKey handles malformed strings safely', () {
+      expect(PhHolidayCalendar.parseDateKey(''), DateTime(2026, 12, 1));
+      expect(PhHolidayCalendar.parseDateKey('bad-date'), DateTime(2026, 12, 1));
+      expect(PhHolidayCalendar.parseDateKey('2026-12-10'), DateTime(2026, 12, 10));
     });
   });
 }

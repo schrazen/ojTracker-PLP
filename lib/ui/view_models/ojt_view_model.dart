@@ -313,6 +313,27 @@ class OjtViewModel extends ChangeNotifier {
     await updateSettings(_settings.copyWith(excludedDates: next));
   }
 
+  /// Removes a specific date from the active attendance schedule (deleting any
+  /// existing attendance entry and adding [dateKey] to skipped/excluded dates).
+  Future<void> removeDayFromSchedule(String dateKey) async {
+    if (_attendanceMap.containsKey(dateKey)) {
+      await _repository.deleteAttendance(dateKey);
+      final next = Map<String, AttendanceEntry>.from(_attendanceMap);
+      next.remove(dateKey);
+      _attendanceMap = next;
+    }
+    if (!_settings.excludedDates.contains(dateKey)) {
+      final nextExcluded = List<String>.from(_settings.excludedDates)
+        ..add(dateKey)
+        ..sort();
+      final nextSettings = _settings.copyWith(excludedDates: nextExcluded);
+      await _repository.saveSettings(nextSettings);
+      _settings = nextSettings;
+    }
+    notifyListeners();
+    await _syncNotifications();
+  }
+
   Future<void> clearExcludedDates() async {
     if (_settings.excludedDates.isEmpty) return;
     await updateSettings(_settings.copyWith(excludedDates: const <String>[]));

@@ -4,9 +4,9 @@ Offline-first Flutter Android app for tracking OJT attendance, overtime targets,
 
 ## Download & Install (Android)
 
-Download the latest signed APK from [**GitHub Releases**](https://github.com/schrazen/ojTracker/releases/latest) (`ojTracker-v1.0.1.apk`):
+Download the latest signed APK from [**GitHub Releases**](https://github.com/schrazen/ojTracker/releases/latest) (`ojTracker-v1.1.0.apk`):
 
-1. Download `ojTracker-v1.0.1.apk` on your Android phone.
+1. Download `ojTracker-v1.1.0.apk` on your Android phone.
 2. Open the downloaded file and allow **Install unknown apps** for your browser or file manager if prompted.
 3. If Google Play Protect prompts with *"Unrecognized developer"*, tap **More details -> Install anyway**.
 

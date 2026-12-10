@@ -31,6 +31,7 @@ Future<void> showAttendanceEditorSheet({
     text: existing?.manualHoursOverride?.toStringAsFixed(1) ?? '',
   );
   final noteController = TextEditingController(text: existing?.note ?? '');
+  String? overrideError;
 
   await showModalBottomSheet<void>(
     context: context,
@@ -182,14 +183,53 @@ Future<void> showAttendanceEditorSheet({
                         ),
                       ],
                     ),
+                    if (timeOut != null) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => setSheetState(() => timeOut = null),
+                          child: const Text('Clear Time-Out'),
+                        ),
+                      ),
+                    ],
+                    if (timeIn != null &&
+                        timeOut != null &&
+                        timeOut! <= timeIn! &&
+                        viewModel.settings.useShiftClamping) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Time-Out is before Time-In (computes 0.0 hrs). Check AM/PM.',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     TextField(
                       controller: overrideController,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
+                      onChanged: (_) {
+                        if (overrideError != null) {
+                          setSheetState(() => overrideError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
                         labelText: 'Manual Hours (optional)',
                         hintText: 'Whole hours (e.g. 8)',
+                        errorText: overrideError,
                       ),
                     ),
                   ],
@@ -200,7 +240,52 @@ Future<void> showAttendanceEditorSheet({
                       labelText: 'Note (optional)',
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
+                  if (viewModel.settings.excludedDates.contains(dateKey))
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await viewModel.removeExcludedDate(dateKey);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.restore_rounded, size: 18),
+                      label: const Text(
+                        'Restore Day to Schedule',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final previousEntry = existing;
+                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        await viewModel.removeDayFromSchedule(dateKey);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        messenger?.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Removed ${DateFormat('MMM d').format(date)} from schedule.',
+                            ),
+                            action: SnackBarAction(
+                              label: 'Undo',
+                              onPressed: () async {
+                                await viewModel.removeExcludedDate(dateKey);
+                                if (previousEntry != null) {
+                                  await viewModel.saveAttendance(previousEntry);
+                                }
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.event_busy_outlined, size: 18),
+                      label: const Text(
+                        'Remove Day from Schedule',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  const SizedBox(height: 16),
                   Row(
                     children: <Widget>[
                       if (existing != null)
@@ -220,9 +305,23 @@ Future<void> showAttendanceEditorSheet({
                       FilledButton(
                         onPressed: () async {
                           final rawOverride = overrideController.text.trim();
-                          final parsedOverride = rawOverride.isEmpty
-                              ? null
-                              : double.tryParse(rawOverride);
+                          double? parsedOverride;
+                          if (status == AttendanceStatus.present &&
+                              rawOverride.isNotEmpty) {
+                            final parsed = double.tryParse(rawOverride);
+                            if (parsed == null || parsed < 0) {
+                              setSheetState(() {
+                                overrideError =
+                                    'Enter a valid number of hours (e.g. 8)';
+                              });
+                              return;
+                            }
+                            parsedOverride = parsed;
+                          }
+                          if (viewModel.settings.excludedDates
+                              .contains(dateKey)) {
+                            await viewModel.removeExcludedDate(dateKey);
+                          }
                           await viewModel.saveAttendance(
                             AttendanceEntry(
                               dateKey: dateKey,

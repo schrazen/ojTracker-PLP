@@ -70,6 +70,74 @@ class HoursCalculator {
     return _applyDecimalPrecision(rawHours, settings.roundingMode);
   }
 
+  /// Computes live elapsed working minutes for an active On-Duty entry
+  /// (`timeInMinutes != null && timeOutMinutes == null`) as of [now].
+  static int computeLiveElapsedMinutes(
+    AttendanceEntry entry,
+    DateTime now,
+    OjtSettings settings,
+  ) {
+    if (entry.status != AttendanceStatus.present || entry.timeInMinutes == null) {
+      return 0;
+    }
+    final timeIn = entry.timeInMinutes!;
+    final nowMinutes = now.hour * 60 + now.minute;
+    if (nowMinutes <= timeIn) {
+      return 0;
+    }
+
+    final int effectiveStart = settings.useShiftClamping
+        ? math.max(timeIn, settings.shiftStartMinutes)
+        : timeIn;
+    int effectiveEnd = nowMinutes;
+
+    if (settings.useShiftClamping && nowMinutes > settings.shiftEndMinutes) {
+      switch (settings.overtimeRule) {
+        case OvertimeRule.capAtRegular:
+          effectiveEnd = settings.shiftEndMinutes;
+          break;
+        case OvertimeRule.wholeHourOnly:
+          final wholeOtHours = (nowMinutes - settings.shiftEndMinutes) ~/ 60;
+          effectiveEnd = settings.shiftEndMinutes + wholeOtHours * 60;
+          break;
+        case OvertimeRule.exactMinutes:
+          effectiveEnd = nowMinutes;
+          break;
+      }
+    }
+
+    int elapsedMinutes = effectiveEnd - effectiveStart;
+    if (elapsedMinutes <= 0) {
+      return 0;
+    }
+
+    if (settings.deductLunchBreak &&
+        elapsedMinutes >= settings.lunchMinElapsedMinutes) {
+      elapsedMinutes = math.max(0, elapsedMinutes - settings.lunchBreakMinutes);
+    }
+    return elapsedMinutes;
+  }
+
+  /// Computes live whole `.0` hours for an active On-Duty entry as of [now],
+  /// or falls back to [computeDecimalHours] once Time-Out or manual override is set.
+  static double? computeLiveDecimalHours(
+    AttendanceEntry entry,
+    DateTime now,
+    OjtSettings settings,
+  ) {
+    if (entry.status != AttendanceStatus.present) {
+      return null;
+    }
+    if (entry.manualHoursOverride != null || entry.timeOutMinutes != null) {
+      return computeDecimalHours(entry, settings);
+    }
+    if (entry.timeInMinutes == null) {
+      return null;
+    }
+    final elapsed = computeLiveElapsedMinutes(entry, now, settings);
+    return _applyDecimalPrecision(elapsed / 60.0, settings.roundingMode);
+  }
+
   static double _applyDecimalPrecision(double hours, HoursRoundingMode mode) {
     final safeHours = math.max(0.0, hours);
     switch (mode) {

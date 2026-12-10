@@ -212,6 +212,23 @@ class _AttendanceViewState extends State<AttendanceView> {
                   rangeText:
                       '${DateFormat('MMM d').format(pair.week1.effectiveStart)} – ${DateFormat('MMM d, yyyy').format(pair.week1.effectiveEnd)}',
                 ),
+                if (pair.week1.dates.isEmpty &&
+                    pair.week1.exemptedHolidayDates.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: MinimalCard(
+                      padding: const EdgeInsets.all(16),
+                      borderRadius: 20,
+                      child: Text(
+                        'No duty days scheduled for Week ${pair.week1.weekNumber}. Tap "Add Entry" to log a day manually.',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
                 ...pair.week1.dates.map(
                   (d) => _AttendanceDayCard(
                     date: d,
@@ -250,6 +267,23 @@ class _AttendanceViewState extends State<AttendanceView> {
                   rangeText:
                       '${DateFormat('MMM d').format(pair.week2.effectiveStart)} – ${DateFormat('MMM d, yyyy').format(pair.week2.effectiveEnd)}',
                 ),
+                if (pair.week2.dates.isEmpty &&
+                    pair.week2.exemptedHolidayDates.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: MinimalCard(
+                      padding: const EdgeInsets.all(16),
+                      borderRadius: 20,
+                      child: Text(
+                        'No duty days scheduled for Week ${pair.week2.weekNumber}. Tap "Add Entry" to log a day manually.',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
                 ...pair.week2.dates.map(
                   (d) => _AttendanceDayCard(
                     date: d,
@@ -336,10 +370,13 @@ class _AttendanceDayCard extends StatelessWidget {
           ? 'Holiday — ${holiday.name}'
           : entry.status.label;
     } else {
-      final inText = HoursCalculator.formatShortTime(entry.timeInMinutes);
-      final outText = HoursCalculator.formatShortTime(entry.timeOutMinutes);
-      subtitle =
-          '${inText.isEmpty ? "--" : inText} – ${outText.isEmpty ? "--" : outText}';
+      final inText = entry.timeInMinutes != null
+          ? HoursCalculator.formatTimeWithPeriod(entry.timeInMinutes)
+          : '--';
+      final outText = entry.timeOutMinutes != null
+          ? HoursCalculator.formatTimeWithPeriod(entry.timeOutMinutes)
+          : '--';
+      subtitle = '$inText – $outText';
     }
 
     final isLoggedPresent = entry != null &&

@@ -110,17 +110,18 @@ class NotificationService {
       final date = DateTime(now.year, now.month, now.day + dayOffset);
       final key = PhHolidayCalendar.toDateKey(date);
       final entry = attendanceMap[key];
+      final hasRealLog = entry?.hasLoggedActivity == true;
 
       if (date.isBefore(startNorm)) continue;
       if (endCap != null && date.isAfter(endCap)) continue;
-      if (excludedSet.contains(key) && entry == null) continue;
-      if (!settings.workDays.contains(date.weekday) && entry == null) continue;
+      if (excludedSet.contains(key) && !hasRealLog) continue;
+      if (!settings.workDays.contains(date.weekday) && !hasRealLog) continue;
 
       final holiday =
           PhHolidayCalendar.lookup(date, customHolidays: customHolidays);
       if (holiday != null &&
           !settings.includeUnloggedHolidays &&
-          entry == null) {
+          !hasRealLog) {
         continue;
       }
       if (entry != null && entry.status != AttendanceStatus.present) {

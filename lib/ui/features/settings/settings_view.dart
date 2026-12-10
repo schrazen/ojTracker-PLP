@@ -71,8 +71,10 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   OjtSettings _buildMetadataUpdatedSettings(OjtSettings current) {
-    final reqHrs = double.tryParse(_requiredHoursCtrl.text.trim()) ??
-        current.requiredTotalHours;
+    final parsedReq = double.tryParse(_requiredHoursCtrl.text.trim());
+    final reqHrs = (parsedReq != null && parsedReq > 0)
+        ? parsedReq
+        : current.requiredTotalHours;
     return current.copyWith(
       familyName: _familyCtrl.text.trim(),
       givenName: _givenCtrl.text.trim(),

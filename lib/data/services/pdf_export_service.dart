@@ -23,6 +23,34 @@ class PdfExportService {
   static final DateFormat _shortDateFmt = DateFormat('MMM d, yyyy');
   static final DateFormat _longDateFmt = DateFormat('MMMM d, yyyy');
 
+  /// Normalizes smart punctuation and strips glyphs outside WinAnsi/Latin-1
+  /// so built-in PDF Helvetica/Times fonts never corrupt or fail on Android
+  /// keyboard characters or emojis.
+  static String sanitizePdfText(String input) {
+    if (input.isEmpty) return '';
+    final normalized = input
+        .replaceAll('\u2018', "'")
+        .replaceAll('\u2019', "'")
+        .replaceAll('\u201C', '"')
+        .replaceAll('\u201D', '"')
+        .replaceAll('\u2013', '-')
+        .replaceAll('\u2014', '-')
+        .replaceAll('\u2026', '...')
+        .replaceAll('\u2022', '-')
+        .replaceAll('\u20B1', 'PHP ')
+        .replaceAll('\u2192', '->')
+        .replaceAll('\u00A0', ' ');
+    final buffer = StringBuffer();
+    for (final rune in normalized.runes) {
+      if (rune == 0x0A || rune == 0x0D || rune == 0x09) {
+        buffer.writeCharCode(rune);
+      } else if (rune >= 0x20 && rune <= 0xFF) {
+        buffer.writeCharCode(rune);
+      }
+    }
+    return buffer.toString();
+  }
+
   /// Returns the [PdfPageFormat] corresponding to [preset], defaulting to
   /// Folio (8.5" x 13", i.e. 612 x 936 pt).
   static PdfPageFormat resolvePageFormat(PdfPagePreset preset) {
@@ -175,9 +203,12 @@ class PdfExportService {
         if (entry != null) {
           switch (entry.status) {
             case AttendanceStatus.present:
-              timeInText = HoursCalculator.formatShortTime(entry.timeInMinutes);
-              timeOutText =
-                  HoursCalculator.formatShortTime(entry.timeOutMinutes);
+              timeInText = entry.timeInMinutes != null
+                  ? HoursCalculator.formatTimeWithPeriod(entry.timeInMinutes)
+                  : '';
+              timeOutText = entry.timeOutMinutes != null
+                  ? HoursCalculator.formatTimeWithPeriod(entry.timeOutMinutes)
+                  : '';
               final hrs = HoursCalculator.computeDecimalHours(entry, settings);
               if (hrs != null) {
                 totalHours += hrs;
@@ -223,127 +254,124 @@ class PdfExportService {
     appendWeekRows(week2Dates);
 
     // Pad with blank bordered rows to preserve the full-form layout proportions.
-    const minDataRows = 20;
+    final minDataRows = settings.pagePreset == PdfPagePreset.letter ? 16 : 20;
     while (tableRows.length - 1 < minDataRows) {
       tableRows.add(_attendanceBlankRow());
     }
 
     doc.addPage(
-      pw.Page(
+      pw.MultiPage(
         pageFormat: pageFormat,
-        build: (context) {
-          return pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        header: (context) => pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 14),
+          child: _buildInstitutionHeader(
+            settings: settings,
+            leftLogoBytes: leftBytes,
+            rightLogoBytes: rightBytes,
+            combinedHeaderBytes: headerBannerBytes,
+          ),
+        ),
+        build: (context) => <pw.Widget>[
+          pw.Center(
+            child: pw.Text(
+              'ON-THE-JOB TRAINING DAILY ATTENDANCE REPORT',
+              style: pw.TextStyle(
+                font: pw.Font.helveticaBold(),
+                fontSize: 12,
+              ),
+            ),
+          ),
+          pw.SizedBox(height: 14),
+          _buildTraineeNameRow(settings),
+          pw.SizedBox(height: 6),
+          _buildSingleFieldRow(
+            label: 'Training Partner:',
+            value: sanitizePdfText(settings.trainingPartner),
+          ),
+          pw.SizedBox(height: 6),
+          _buildPeriodCoveredRow(
+            startText: _longDateFmt.format(effectivePeriodStart),
+            endText: _longDateFmt.format(effectivePeriodEnd),
+          ),
+          pw.SizedBox(height: 6),
+          _buildSingleFieldRow(
+            label: 'Department Assigned:',
+            value: sanitizePdfText(settings.departmentAssigned),
+          ),
+          pw.SizedBox(height: 6),
+          _buildWeekNumberRow(
+            label: 'Week Number:',
+            value: pair.weekNumberLabel,
+          ),
+          pw.SizedBox(height: 10),
+          pw.Table(
+            border: pw.TableBorder.all(
+              color: PdfColors.black,
+              width: 0.8,
+            ),
+            columnWidths: const <int, pw.TableColumnWidth>{
+              0: pw.FlexColumnWidth(2.1),
+              1: pw.FlexColumnWidth(1.5),
+              2: pw.FlexColumnWidth(1.5),
+              3: pw.FlexColumnWidth(1.5),
+            },
+            children: tableRows,
+          ),
+          pw.SizedBox(height: 14),
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
             children: <pw.Widget>[
-              _buildInstitutionHeader(
-                settings: settings,
-                leftLogoBytes: leftBytes,
-                rightLogoBytes: rightBytes,
-                combinedHeaderBytes: headerBannerBytes,
-              ),
-              pw.SizedBox(height: 14),
-              pw.Center(
-                child: pw.Text(
-                  'ON-THE-JOB TRAINING DAILY ATTENDANCE REPORT',
-                  style: pw.TextStyle(
-                    font: pw.Font.helveticaBold(),
-                    fontSize: 12,
-                  ),
+              pw.Text(
+                'Total No. of Hours Rendered:',
+                style: pw.TextStyle(
+                  font: pw.Font.helvetica(),
+                  fontSize: 10.5,
                 ),
               ),
-              pw.SizedBox(height: 14),
-              _buildTraineeNameRow(settings),
-              pw.SizedBox(height: 6),
-              _buildSingleFieldRow(
-                label: 'Training Partner:',
-                value: settings.trainingPartner,
-              ),
-              pw.SizedBox(height: 6),
-              _buildPeriodCoveredRow(
-                startText: _longDateFmt.format(effectivePeriodStart),
-                endText: _longDateFmt.format(effectivePeriodEnd),
-              ),
-              pw.SizedBox(height: 6),
-              _buildSingleFieldRow(
-                label: 'Department Assigned:',
-                value: settings.departmentAssigned,
-              ),
-              pw.SizedBox(height: 6),
-              _buildWeekNumberRow(
-                label: 'Week Number:',
-                value: pair.weekNumberLabel,
-              ),
-              pw.SizedBox(height: 10),
-              pw.Table(
-                border: pw.TableBorder.all(
-                  color: PdfColors.black,
-                  width: 0.8,
-                ),
-                columnWidths: const <int, pw.TableColumnWidth>{
-                  0: pw.FlexColumnWidth(2.1),
-                  1: pw.FlexColumnWidth(1.5),
-                  2: pw.FlexColumnWidth(1.5),
-                  3: pw.FlexColumnWidth(1.5),
-                },
-                children: tableRows,
-              ),
-              pw.SizedBox(height: 14),
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.end,
-                children: <pw.Widget>[
-                  pw.Text(
-                    'Total No. of Hours Rendered:',
-                    style: pw.TextStyle(
-                      font: pw.Font.helvetica(),
-                      fontSize: 10.5,
-                    ),
+              pw.SizedBox(width: 12),
+              pw.Container(
+                width: 110,
+                padding: const pw.EdgeInsets.only(bottom: 2),
+                decoration: const pw.BoxDecoration(
+                  border: pw.Border(
+                    bottom: pw.BorderSide(color: PdfColors.black, width: 0.9),
                   ),
-                  pw.SizedBox(width: 12),
-                  pw.Container(
-                    width: 110,
-                    padding: const pw.EdgeInsets.only(bottom: 2),
-                    decoration: const pw.BoxDecoration(
-                      border: pw.Border(
-                        bottom: pw.BorderSide(color: PdfColors.black, width: 0.9),
+                ),
+                child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: <pw.Widget>[
+                    pw.SizedBox(width: 8),
+                    pw.Text(
+                      totalHours > 0
+                          ? HoursCalculator.formatDecimalHours(totalHours)
+                          : '',
+                      style: pw.TextStyle(
+                        font: pw.Font.timesBold(),
+                        fontSize: 10.5,
                       ),
                     ),
-                    child: pw.Row(
-                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                      children: <pw.Widget>[
-                        pw.SizedBox(width: 8),
-                        pw.Text(
-                          totalHours > 0
-                              ? HoursCalculator.formatDecimalHours(totalHours)
-                              : '',
-                          style: pw.TextStyle(
-                            font: pw.Font.timesBold(),
-                            fontSize: 10.5,
-                          ),
-                        ),
-                        pw.Text(
-                          'hrs.',
-                          style: pw.TextStyle(
-                            font: pw.Font.helvetica(),
-                            fontSize: 10,
-                          ),
-                        ),
-                      ],
+                    pw.Text(
+                      'hrs.',
+                      style: pw.TextStyle(
+                        font: pw.Font.helvetica(),
+                        fontSize: 10,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              pw.SizedBox(height: 22),
-              _buildSignatureBlock(
-                leftPrimaryLabel: settings.supervisorName.trim(),
-                leftRoleLabel: 'Supervisor In-Charge',
-                leftSubLabel: null,
-                rightPrimaryLabel: settings.coordinatorName.trim(),
-                rightRoleLabel: 'OJT Coordinator',
-                rightSubLabel: null,
+                  ],
+                ),
               ),
             ],
-          );
-        },
+          ),
+          pw.SizedBox(height: 22),
+          _buildSignatureBlock(
+            leftPrimaryLabel: sanitizePdfText(settings.supervisorName.trim()),
+            leftRoleLabel: 'Supervisor In-Charge',
+            leftSubLabel: null,
+            rightPrimaryLabel: sanitizePdfText(settings.coordinatorName.trim()),
+            rightRoleLabel: 'OJT Coordinator',
+            rightSubLabel: null,
+          ),
+        ],
       ),
     );
 
@@ -487,7 +515,7 @@ class PdfExportService {
           pw.SizedBox(height: 6),
           _buildSingleFieldRow(
             label: 'Host Training Establishment:',
-            value: settings.trainingPartner,
+            value: sanitizePdfText(settings.trainingPartner),
           ),
           pw.SizedBox(height: 6),
           _buildPeriodCoveredRow(
@@ -497,7 +525,7 @@ class PdfExportService {
           pw.SizedBox(height: 6),
           _buildSingleFieldRow(
             label: 'Department Assigned:',
-            value: settings.departmentAssigned,
+            value: sanitizePdfText(settings.departmentAssigned),
           ),
           pw.SizedBox(height: 6),
           _buildWeekNumberRow(
@@ -520,10 +548,10 @@ class PdfExportService {
           ),
           pw.SizedBox(height: 24),
           _buildSignatureBlock(
-            leftPrimaryLabel: settings.supervisorName.trim(),
+            leftPrimaryLabel: sanitizePdfText(settings.supervisorName.trim()),
             leftRoleLabel: 'Immediate Superior',
             leftSubLabel: '(Signature over printed name)',
-            rightPrimaryLabel: settings.coordinatorName.trim(),
+            rightPrimaryLabel: sanitizePdfText(settings.coordinatorName.trim()),
             rightRoleLabel: 'OJT Coordinator',
             rightSubLabel: '(Signature over printed name)',
           ),
@@ -584,7 +612,7 @@ class PdfExportService {
             mainAxisSize: pw.MainAxisSize.min,
             children: <pw.Widget>[
               pw.Text(
-                settings.institutionName,
+                sanitizePdfText(settings.institutionName),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(
                   font: pw.Font.helveticaBold(),
@@ -593,7 +621,7 @@ class PdfExportService {
               ),
               pw.SizedBox(height: 2),
               pw.Text(
-                settings.institutionAddress,
+                sanitizePdfText(settings.institutionAddress),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(
                   font: pw.Font.helvetica(),
@@ -602,7 +630,7 @@ class PdfExportService {
               ),
               pw.SizedBox(height: 2),
               pw.Text(
-                settings.collegeName,
+                sanitizePdfText(settings.collegeName),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(
                   font: pw.Font.helveticaBold(),
@@ -684,7 +712,7 @@ class PdfExportService {
                     pw.Expanded(
                       child: pw.Center(
                         child: pw.Text(
-                          settings.familyName,
+                          sanitizePdfText(settings.familyName),
                           style: pw.TextStyle(
                             font: pw.Font.timesBold(),
                             fontSize: 10.5,
@@ -695,7 +723,7 @@ class PdfExportService {
                     pw.Expanded(
                       child: pw.Center(
                         child: pw.Text(
-                          settings.givenName,
+                          sanitizePdfText(settings.givenName),
                           style: pw.TextStyle(
                             font: pw.Font.timesBold(),
                             fontSize: 10.5,
@@ -706,7 +734,7 @@ class PdfExportService {
                     pw.Expanded(
                       child: pw.Center(
                         child: pw.Text(
-                          settings.middleName,
+                          sanitizePdfText(settings.middleName),
                           style: pw.TextStyle(
                             font: pw.Font.timesBold(),
                             fontSize: 10.5,
@@ -1050,7 +1078,7 @@ class PdfExportService {
           constraints: pw.BoxConstraints(minHeight: minHeight),
           padding: const pw.EdgeInsets.all(6),
           child: pw.Text(
-            remarks,
+            sanitizePdfText(remarks),
             style: pw.TextStyle(
               font: pw.Font.helvetica(),
               fontSize: 9.5,
@@ -1064,8 +1092,10 @@ class PdfExportService {
   /// Draws bullet points using vector circles so built-in Helvetica/Times
   /// never emit missing-glyph warnings for Unicode bullets.
   pw.Widget _buildBulletList(List<String> items) {
-    final cleaned =
-        items.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    final cleaned = items
+        .map((e) => sanitizePdfText(e).trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
     if (cleaned.isEmpty) {
       return pw.SizedBox();
     }

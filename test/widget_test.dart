@@ -398,5 +398,16 @@ void main() {
     expect(vm.isLoading, isFalse);
     expect(find.textContaining('Dec 9, 2026'), findsNothing);
     expect(find.textContaining('Dec 10, 2026'), findsOneWidget);
+
+    // Removing a specific non-holiday day deletes its log and hides it from Attendance
+    await vm.removeDayFromSchedule('2026-12-10');
+    await tester.pump();
+    expect(vm.settings.excludedDates, contains('2026-12-10'));
+    expect(find.textContaining('Dec 10, 2026'), findsNothing);
+
+    // Restoring the date brings it back cleanly
+    await vm.removeExcludedDate('2026-12-10');
+    await tester.pump();
+    expect(find.textContaining('Dec 10, 2026'), findsOneWidget);
   });
 }

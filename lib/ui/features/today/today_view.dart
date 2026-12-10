@@ -166,8 +166,12 @@ class _TodayViewState extends State<TodayView> {
     final canTimeIn = !hasTimeIn && !isNonWorkingStatus;
     final canTimeOut = hasTimeIn && !hasTimeOut;
 
-    final todayHours =
-        entry != null ? widget.viewModel.computeHours(entry) : null;
+    final isLiveOnDuty = hasTimeIn && !hasTimeOut;
+    final todayHours = entry != null
+        ? (isLiveOnDuty
+            ? HoursCalculator.computeLiveDecimalHours(entry, now, settings)
+            : widget.viewModel.computeHours(entry))
+        : null;
     final todayHoursText = todayHours != null
         ? HoursCalculator.formatDecimalHours(todayHours)
         : (isNonWorkingStatus ? '-' : '0.0');
@@ -192,11 +196,24 @@ class _TodayViewState extends State<TodayView> {
       timeSummary = holiday != null && entry.status == AttendanceStatus.holiday
           ? holiday.name
           : entry.status.label;
+    } else if (isLiveOnDuty) {
+      final inStr = HoursCalculator.formatTimeWithPeriod(entry.timeInMinutes);
+      final liveMins =
+          HoursCalculator.computeLiveElapsedMinutes(entry, now, settings);
+      final nowMins = now.hour * 60 + now.minute;
+      if (liveMins > 0) {
+        timeSummary = '$inStr – now (${_formatOtShort(liveMins)})';
+      } else if (settings.useShiftClamping &&
+          nowMins < settings.shiftStartMinutes) {
+        timeSummary =
+            '$inStr – starts ${HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes)}';
+      } else {
+        timeSummary = '$inStr – now';
+      }
     } else {
-      final inStr = HoursCalculator.formatShortTime(entry.timeInMinutes);
-      final outStr = HoursCalculator.formatShortTime(entry.timeOutMinutes);
-      timeSummary =
-          '${inStr.isEmpty ? "--:--" : inStr} – ${outStr.isEmpty ? "--:--" : outStr}';
+      final inStr = HoursCalculator.formatTimeWithPeriod(entry.timeInMinutes);
+      final outStr = HoursCalculator.formatTimeWithPeriod(entry.timeOutMinutes);
+      timeSummary = '$inStr – $outStr';
     }
 
     double thisWeekHours = 0.0;
