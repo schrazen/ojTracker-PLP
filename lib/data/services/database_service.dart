@@ -155,4 +155,42 @@ class DatabaseService {
       whereArgs: <Object?>[dateKey],
     );
   }
+
+  /// Atomically replaces all attendance, progress, and custom holiday rows in
+  /// SQLite during a backup restore.
+  Future<void> replaceAllData({
+    required List<AttendanceEntry> attendance,
+    required List<WeeklyProgressEntry> progress,
+    required List<HolidayEntry> customHolidays,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(_attendanceTable);
+      await txn.delete(_progressTable);
+      await txn.delete(_holidaysTable);
+
+      for (final entry in attendance) {
+        await txn.insert(
+          _attendanceTable,
+          entry.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final entry in progress) {
+        if (entry.isEmpty) continue;
+        await txn.insert(
+          _progressTable,
+          entry.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final entry in customHolidays) {
+        await txn.insert(
+          _holidaysTable,
+          entry.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
 }

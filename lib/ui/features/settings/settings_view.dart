@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
+import '../../../data/services/backup_file_service.dart';
+import '../../../data/services/update_check_service.dart';
 import '../../../domain/models/holiday_entry.dart';
 import '../../../domain/models/ojt_settings.dart';
+import '../../../domain/services/backup_service.dart';
 import '../../../domain/services/hours_calculator.dart';
 import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../core/theme/app_theme.dart';
@@ -33,6 +38,8 @@ class _SettingsViewState extends State<SettingsView> {
   late final TextEditingController _requiredHoursCtrl;
 
   String _syncedSettingsSnapshot = '';
+  bool _isCheckingUpdate = false;
+  String _appVersion = UpdateCheckService.fallbackAppVersion;
 
   @override
   void initState() {
@@ -50,6 +57,14 @@ class _SettingsViewState extends State<SettingsView> {
     _requiredHoursCtrl = TextEditingController();
 
     _syncControllers(widget.viewModel.settings);
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    final ver = await const UpdateCheckService().getCurrentVersion();
+    if (mounted && ver != _appVersion) {
+      setState(() => _appVersion = ver);
+    }
   }
 
   void _syncControllers(OjtSettings s) {
@@ -261,6 +276,21 @@ class _SettingsViewState extends State<SettingsView> {
                           );
                         },
                       ),
+                      const SizedBox(height: 14),
+                      _ToggleRow(
+                        title: 'Ongoing "On Duty" Notification',
+                        subtitle: 'Shows live timer while clocked in',
+                        value: settings.showOnDutyNotification,
+                        onChanged: (val) async {
+                          if (val) {
+                            await widget.viewModel
+                                .requestNotificationPermission();
+                          }
+                          await widget.viewModel.updateSettings(
+                            settings.copyWith(showOnDutyNotification: val),
+                          );
+                        },
+                      ),
                       if (settings.notificationsEnabled) ...<Widget>[
                         const SizedBox(height: 14),
                         DropdownButtonFormField<NotificationMode>(
@@ -341,6 +371,21 @@ class _SettingsViewState extends State<SettingsView> {
                           onChanged: (val) => widget.viewModel.updateSettings(
                             settings.copyWith(notifyTimeOut: val),
                           ),
+                        ),
+                        const SizedBox(height: 12),
+                        _ToggleRow(
+                          title: 'Strict Exact-Time Reminders',
+                          subtitle: 'Prevents battery-saver delays on alarms',
+                          value: settings.useExactAlarms,
+                          onChanged: (val) async {
+                            if (val) {
+                              await widget.viewModel
+                                  .requestExactAlarmPermission();
+                            }
+                            await widget.viewModel.updateSettings(
+                              settings.copyWith(useExactAlarms: val),
+                            );
+                          },
                         ),
                         const SizedBox(height: 12),
                         OutlinedButton.icon(
@@ -1047,6 +1092,113 @@ class _SettingsViewState extends State<SettingsView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
+                      const MinimalCardLabel('BACKUP & RESTORE'),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Export or restore all logs, progress, holidays, and settings offline.',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () => _exportBackup(context),
+                        icon: const Icon(Icons.upload_file_outlined, size: 18),
+                        label: const Text(
+                          'Export Backup (.json)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => _importBackupFile(context),
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: const Text(
+                          'Import Backup File',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => _openPasteBackupDialog(context),
+                        icon: const Icon(Icons.content_paste_outlined, size: 18),
+                        label: const Text(
+                          'Paste Backup JSON',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                MinimalCard(
+                  padding: const EdgeInsets.all(20),
+                  borderRadius: 28,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      const MinimalCardLabel('APP & UPDATES'),
+                      const SizedBox(height: 8),
+                      Text(
+                        'ojTracker v$_appVersion',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: p.primaryText,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'GitHub Releases • ${UpdateCheckService.repoOwner}/${UpdateCheckService.repoName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _isCheckingUpdate
+                            ? null
+                            : () => _checkForUpdates(context),
+                        icon: _isCheckingUpdate
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.system_update_outlined,
+                                size: 18,
+                              ),
+                        label: Text(
+                          _isCheckingUpdate
+                              ? 'Checking...'
+                              : 'Check for Updates',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                MinimalCard(
+                  padding: const EdgeInsets.all(20),
+                  borderRadius: 28,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
                       const MinimalCardLabel('PREFERENCES RESET'),
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
@@ -1209,6 +1361,260 @@ class _SettingsViewState extends State<SettingsView> {
     );
     nameCtrl.dispose();
   }
+
+  Future<void> _exportBackup(BuildContext context) async {
+    try {
+      final jsonStr = widget.viewModel.exportBackupJson();
+      await const BackupFileService().shareBackupJson(jsonStr);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to export backup: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _importBackupFile(BuildContext context) async {
+    try {
+      final raw = await const BackupFileService().pickBackupJsonFromDevice();
+      if (raw == null || !context.mounted) return;
+      final bundle = widget.viewModel.parseBackupJson(raw);
+      await _confirmRestoreDialog(context, bundle);
+    } on FormatException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to read backup file: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openPasteBackupDialog(BuildContext context) async {
+    final OjtBackupBundle? bundle = await showDialog<OjtBackupBundle>(
+      context: context,
+      builder: (_) => _PasteBackupDialog(
+        parseBackup: widget.viewModel.parseBackupJson,
+      ),
+    );
+
+    if (bundle != null && context.mounted) {
+      await _confirmRestoreDialog(context, bundle);
+    }
+  }
+
+  Future<void> _confirmRestoreDialog(
+    BuildContext context,
+    OjtBackupBundle bundle,
+  ) async {
+    final p = context.palette;
+    final exportedLabel = bundle.exportedAt != null
+        ? DateFormat('MMM d, yyyy · h:mm a').format(bundle.exportedAt!.toLocal())
+        : 'Unknown date';
+    final nameLabel = bundle.settings.fullNameDisplay.isNotEmpty
+        ? bundle.settings.fullNameDisplay
+        : 'Unnamed Trainee';
+    final totalHours =
+        HoursCalculator.formatDecimalHours(bundle.computeTotalHours());
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore Backup?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Trainee: $nameLabel',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: p.primaryText,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Exported: $exportedLabel',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                color: p.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '• ${bundle.attendanceCount} attendance logs ($totalHours hrs)\n'
+              '• ${bundle.progressCount} weekly progress entries\n'
+              '• ${bundle.customHolidayCount} custom holidays',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 13,
+                height: 1.45,
+                color: p.primaryText,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Restoring will replace all current logs and settings on this device.',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                color: p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Restore Backup'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await widget.viewModel.restoreFromBackup(bundle);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Backup restored successfully.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _checkForUpdates(BuildContext context) async {
+    if (_isCheckingUpdate) return;
+    setState(() => _isCheckingUpdate = true);
+    try {
+      final result = await const UpdateCheckService().checkForUpdates(
+        currentVersionOverride: _appVersion,
+      );
+      if (!context.mounted) return;
+      if (result.hasUpdate) {
+        await _showUpdateAvailableDialog(context, result);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'You are on the latest version (v${result.currentVersion}).',
+            ),
+          ),
+        );
+      }
+    } on UpdateCheckException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to check for updates: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckingUpdate = false);
+      }
+    }
+  }
+
+  Future<void> _showUpdateAvailableDialog(
+    BuildContext context,
+    AppUpdateCheckResult result,
+  ) async {
+    final p = context.palette;
+    final latest = result.latest;
+    final sizeText = latest.apkSizeBytes != null
+        ? ' • ${UpdateCheckService.formatFileSize(latest.apkSizeBytes!)}'
+        : '';
+    final notes = latest.releaseNotes.isNotEmpty
+        ? latest.releaseNotes
+        : 'New release published on GitHub.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Update Available'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'v${result.currentVersion} → ${latest.tagName}$sizeText',
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: p.primaryText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                notes,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  height: 1.45,
+                  color: p.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Later'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _launchUpdateUrl(context, latest.htmlUrl);
+            },
+            child: const Text('Release Page'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _launchUpdateUrl(
+                context,
+                latest.apkDownloadUrl ?? latest.htmlUrl,
+              );
+            },
+            child: const Text('Download APK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _launchUpdateUrl(BuildContext context, String url) async {
+    try {
+      await const UpdateCheckService().openExternalUrl(url);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to open link: $e')),
+        );
+      }
+    }
+  }
 }
 
 class _SwatchCircle extends StatelessWidget {
@@ -1321,6 +1727,88 @@ class _ToggleRow extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         MinimalToggle(value: value, onChanged: onChanged),
+      ],
+    );
+  }
+}
+
+class _PasteBackupDialog extends StatefulWidget {
+  const _PasteBackupDialog({required this.parseBackup});
+
+  final OjtBackupBundle Function(String rawJson) parseBackup;
+
+  @override
+  State<_PasteBackupDialog> createState() => _PasteBackupDialogState();
+}
+
+class _PasteBackupDialogState extends State<_PasteBackupDialog> {
+  late final TextEditingController _ctrl;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Paste Backup JSON'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            TextField(
+              controller: _ctrl,
+              minLines: 4,
+              maxLines: 8,
+              decoration: InputDecoration(
+                labelText: 'Backup JSON',
+                hintText: '{"app": "ojTracker", ...}',
+                alignLabelWithHint: true,
+                errorText: _errorMsg,
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                final text = clip?.text;
+                if (text != null && text.isNotEmpty) {
+                  _ctrl.text = text;
+                  if (mounted) setState(() => _errorMsg = null);
+                }
+              },
+              icon: const Icon(Icons.content_paste_go_rounded, size: 16),
+              label: const Text('Paste from Clipboard'),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            try {
+              final parsed = widget.parseBackup(_ctrl.text);
+              Navigator.pop(context, parsed);
+            } on FormatException catch (e) {
+              setState(() => _errorMsg = e.message);
+            }
+          },
+          child: const Text('Validate'),
+        ),
       ],
     );
   }

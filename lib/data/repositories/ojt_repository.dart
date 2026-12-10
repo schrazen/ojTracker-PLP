@@ -56,6 +56,20 @@ class OjtRepository {
   Future<void> deleteCustomHoliday(String dateKey) =>
       _db.deleteCustomHoliday(dateKey);
 
+  Future<void> restoreAllData({
+    required OjtSettings settings,
+    required List<AttendanceEntry> attendance,
+    required List<WeeklyProgressEntry> progress,
+    required List<HolidayEntry> customHolidays,
+  }) async {
+    await _db.replaceAllData(
+      attendance: attendance,
+      progress: progress,
+      customHolidays: customHolidays,
+    );
+    await _settingsService.saveSettings(settings);
+  }
+
   HolidayEntry? lookupHoliday(
     DateTime date,
     Map<String, HolidayEntry> customHolidays,
@@ -100,6 +114,34 @@ class OjtRepository {
       customHolidays: customHolidays,
       periodStartOverride: periodStartOverride,
       periodEndOverride: periodEndOverride,
+    );
+  }
+
+  Future<Uint8List> exportCompiledDailyAttendancePdf({
+    required OjtSettings settings,
+    required List<OjtTwoWeekPair> pairs,
+    required Map<String, AttendanceEntry> attendanceMap,
+    Map<String, HolidayEntry> customHolidays = const <String, HolidayEntry>{},
+  }) {
+    return _pdfExportService.buildCompiledDailyAttendancePdf(
+      settings: settings,
+      pairs: pairs,
+      attendanceMap: attendanceMap,
+      customHolidays: customHolidays,
+    );
+  }
+
+  Future<Uint8List> exportCompiledWeeklyProgressPdf({
+    required OjtSettings settings,
+    required List<OjtWeekRange> weeks,
+    required Map<String, WeeklyProgressEntry> progressMap,
+    Map<String, HolidayEntry> customHolidays = const <String, HolidayEntry>{},
+  }) {
+    return _pdfExportService.buildCompiledWeeklyProgressPdf(
+      settings: settings,
+      weeks: weeks,
+      progressMap: progressMap,
+      customHolidays: customHolidays,
     );
   }
 }

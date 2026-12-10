@@ -129,6 +129,8 @@ class _ReportsViewState extends State<ReportsView> {
     final holidayModeNote = settings.includeUnloggedHolidays
         ? 'All holidays included'
         : 'Holidays exempted unless logged';
+    final compiledPairs = widget.viewModel.buildCompilationAttendancePairs();
+    final compiledWeeks = widget.viewModel.buildCompilationProgressWeeks();
 
     return SafeArea(
       bottom: false,
@@ -637,6 +639,132 @@ class _ReportsViewState extends State<ReportsView> {
                                   periodStartOverride: _progressStartOverride,
                                   periodEndOverride: _progressEndOverride,
                                 ),
+                              ),
+                              icon: const Icon(Icons.share_outlined, size: 18),
+                              label: const Text(
+                                'Export PDF',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                MinimalCard(
+                  padding: const EdgeInsets.all(20),
+                  borderRadius: 28,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      const MinimalCardLabel('FULL OJT COMPILATION'),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${compiledPairs.length} attendance ${compiledPairs.length == 1 ? "sheet" : "sheets"} • ${compiledWeeks.length} progress ${compiledWeeks.length == 1 ? "sheet" : "sheets"}',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'All Daily Attendance (Compiled PDF)',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: pal.primaryText,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _previewPdf(
+                                title:
+                                    'OJT_Daily_Attendance_Compilation_All_Weeks.pdf',
+                                buildBytes: widget
+                                    .viewModel.buildCompiledDailyAttendancePdf,
+                              ),
+                              icon: const Icon(
+                                Icons.visibility_outlined,
+                                size: 18,
+                              ),
+                              label: const Text(
+                                'Preview',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () => _sharePdf(
+                                filename:
+                                    'OJT_Daily_Attendance_Compilation_All_Weeks.pdf',
+                                buildBytes: widget
+                                    .viewModel.buildCompiledDailyAttendancePdf,
+                              ),
+                              icon: const Icon(Icons.share_outlined, size: 18),
+                              label: const Text(
+                                'Export PDF',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Divider(),
+                      ),
+                      Text(
+                        'All Weekly Progress (Compiled PDF)',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: pal.primaryText,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _previewPdf(
+                                title:
+                                    'OJT_Weekly_Progress_Compilation_All_Weeks.pdf',
+                                buildBytes: widget
+                                    .viewModel.buildCompiledWeeklyProgressPdf,
+                              ),
+                              icon: const Icon(
+                                Icons.visibility_outlined,
+                                size: 18,
+                              ),
+                              label: const Text(
+                                'Preview',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () => _sharePdf(
+                                filename:
+                                    'OJT_Weekly_Progress_Compilation_All_Weeks.pdf',
+                                buildBytes: widget
+                                    .viewModel.buildCompiledWeeklyProgressPdf,
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
                               label: const Text(

@@ -187,7 +187,10 @@ class OjtSettings {
     this.preReminderMinutes = 15,
     this.notifyTimeIn = true,
     this.notifyTimeOut = true,
+    this.useExactAlarms = false,
+    this.showOnDutyNotification = true,
     this.enableTimeGuardWarnings = true,
+    this.savedDutySnippets = const <String>[],
     this.themePreset = AppThemePreset.sageCream,
   });
 
@@ -243,7 +246,10 @@ class OjtSettings {
   final int preReminderMinutes;
   final bool notifyTimeIn;
   final bool notifyTimeOut;
+  final bool useExactAlarms;
+  final bool showOnDutyNotification;
   final bool enableTimeGuardWarnings;
+  final List<String> savedDutySnippets;
   final AppThemePreset themePreset;
 
   String get fullNameDisplay {
@@ -310,7 +316,10 @@ class OjtSettings {
     int? preReminderMinutes,
     bool? notifyTimeIn,
     bool? notifyTimeOut,
+    bool? useExactAlarms,
+    bool? showOnDutyNotification,
     bool? enableTimeGuardWarnings,
+    List<String>? savedDutySnippets,
     AppThemePreset? themePreset,
   }) {
     return OjtSettings(
@@ -355,8 +364,12 @@ class OjtSettings {
       preReminderMinutes: preReminderMinutes ?? this.preReminderMinutes,
       notifyTimeIn: notifyTimeIn ?? this.notifyTimeIn,
       notifyTimeOut: notifyTimeOut ?? this.notifyTimeOut,
+      useExactAlarms: useExactAlarms ?? this.useExactAlarms,
+      showOnDutyNotification:
+          showOnDutyNotification ?? this.showOnDutyNotification,
       enableTimeGuardWarnings:
           enableTimeGuardWarnings ?? this.enableTimeGuardWarnings,
+      savedDutySnippets: savedDutySnippets ?? this.savedDutySnippets,
       themePreset: themePreset ?? this.themePreset,
     );
   }
@@ -398,7 +411,10 @@ class OjtSettings {
       'preReminderMinutes': preReminderMinutes,
       'notifyTimeIn': notifyTimeIn,
       'notifyTimeOut': notifyTimeOut,
+      'useExactAlarms': useExactAlarms,
+      'showOnDutyNotification': showOnDutyNotification,
       'enableTimeGuardWarnings': enableTimeGuardWarnings,
+      'savedDutySnippets': savedDutySnippets,
       'themePreset': themePreset.name,
     };
   }
@@ -411,6 +427,13 @@ class OjtSettings {
     final rawExcluded = map['excludedDates'];
     final parsedExcluded = rawExcluded is List
         ? rawExcluded.map((e) => e.toString()).toList(growable: false)
+        : const <String>[];
+    final rawSnippets = map['savedDutySnippets'];
+    final parsedSnippets = rawSnippets is List
+        ? rawSnippets
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false)
         : const <String>[];
 
     return OjtSettings(
@@ -460,8 +483,12 @@ class OjtSettings {
       preReminderMinutes: (map['preReminderMinutes'] as num?)?.toInt() ?? 15,
       notifyTimeIn: (map['notifyTimeIn'] as bool?) ?? true,
       notifyTimeOut: (map['notifyTimeOut'] as bool?) ?? true,
+      useExactAlarms: (map['useExactAlarms'] as bool?) ?? false,
+      showOnDutyNotification:
+          (map['showOnDutyNotification'] as bool?) ?? true,
       enableTimeGuardWarnings:
           (map['enableTimeGuardWarnings'] as bool?) ?? true,
+      savedDutySnippets: parsedSnippets,
       themePreset: AppThemePreset.fromStorage(map['themePreset'] as String?),
     );
   }

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../domain/models/attendance_entry.dart';
 import '../../../domain/models/holiday_entry.dart';
 import '../../../domain/services/hours_calculator.dart';
+import '../../../domain/services/ojt_forecast_service.dart';
 import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../../domain/services/time_guard_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -15,9 +16,14 @@ import '../attendance/attendance_editor_sheet.dart';
 
 /// Home screen following the Minimalist Neutral + Muted Accent design spec.
 class TodayView extends StatefulWidget {
-  const TodayView({super.key, required this.viewModel});
+  const TodayView({
+    super.key,
+    required this.viewModel,
+    this.onOpenProgressForDate,
+  });
 
   final OjtViewModel viewModel;
+  final ValueChanged<DateTime>? onOpenProgressForDate;
 
   @override
   State<TodayView> createState() => _TodayViewState();
@@ -76,6 +82,26 @@ class _TodayViewState extends State<TodayView> {
       if (!confirmed) return;
     }
     await widget.viewModel.timeOutNow(now);
+    if (!context.mounted) return;
+    final key = PhHolidayCalendar.toDateKey(now);
+    final updated = widget.viewModel.attendanceMap[key];
+    final hrs = updated != null ? widget.viewModel.computeHours(updated) : null;
+    final hrsText = hrs != null
+        ? ' (${HoursCalculator.formatDecimalHours(hrs)} hrs)'
+        : '';
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Clocked out$hrsText'),
+        action: widget.onOpenProgressForDate != null
+            ? SnackBarAction(
+                label: 'Log Duties',
+                onPressed: () => widget.onOpenProgressForDate!(now),
+              )
+            : null,
+      ),
+    );
   }
 
   Future<bool> _showGuardDialog(
@@ -231,6 +257,12 @@ class _TodayViewState extends State<TodayView> {
         settings.requiredTotalHours > 0 ? settings.requiredTotalHours : 486.0;
     final remainingHours = (targetHours - totalRendered).clamp(0.0, targetHours);
     final progressRatio = (totalRendered / targetHours).clamp(0.0, 1.0);
+    final forecast = OjtForecastService.calculate(
+      settings: settings,
+      attendanceMap: widget.viewModel.attendanceMap,
+      customHolidays: widget.viewModel.customHolidays,
+      now: now,
+    );
 
     final clockMain = DateFormat('hh:mm').format(now);
     final clockPeriod = DateFormat('a').format(now);
@@ -795,132 +827,169 @@ class _TodayViewState extends State<TodayView> {
             ),
           ),
           const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: p.goalCardBg,
-              borderRadius: BorderRadius.circular(32),
-              border: Border.all(color: p.goalCardBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    MinimalCardLabel(
-                      'OJT HOURS GOAL',
-                      color: p.goalCardMuted,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        weekRangeLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: p.goalCardMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
+          PressableScale(
+            onTap: () => _openForecastSheet(context, now),
+            child: Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: p.goalCardBg,
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(color: p.goalCardBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
-                      Text(
-                        HoursCalculator.formatDecimalHours(totalRendered),
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 30,
-                          fontWeight: FontWeight.w800,
-                          color: p.goalCardText,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
+                      MinimalCardLabel(
+                        'OJT HOURS GOAL',
+                        color: p.goalCardMuted,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        '/ ${targetHours.toStringAsFixed(0)} hrs',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: p.goalCardMuted,
+                      Flexible(
+                        child: Text(
+                          weekRangeLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: p.goalCardMuted,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(9999),
-                  child: Container(
-                    height: 12,
-                    width: double.infinity,
-                    color: p.goalCardTrack,
+                  const SizedBox(height: 12),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
-                    child: FractionallySizedBox(
-                      widthFactor: progressRatio,
-                      child: Container(
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: p.goalCardAccent,
-                          borderRadius: BorderRadius.circular(9999),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: <Widget>[
+                        Text(
+                          HoursCalculator.formatDecimalHours(totalRendered),
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            color: p.goalCardText,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '/ ${targetHours.toStringAsFixed(0)} hrs',
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: p.goalCardMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(9999),
+                    child: Container(
+                      height: 12,
+                      width: double.infinity,
+                      color: p.goalCardTrack,
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: progressRatio,
+                        child: Container(
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: p.goalCardAccent,
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  height: 1,
-                  color: p.goalCardDivider,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        'This Week: ${HoursCalculator.formatDecimalHours(thisWeekHours)} hrs',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: p.goalCardMuted,
+                  const SizedBox(height: 16),
+                  Container(
+                    height: 1,
+                    color: p.goalCardDivider,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          'This Week: ${HoursCalculator.formatDecimalHours(thisWeekHours)} hrs',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: p.goalCardMuted,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'Remaining: ${HoursCalculator.formatDecimalHours(remainingHours)} hrs',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: p.goalCardMuted,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Remaining: ${HoursCalculator.formatDecimalHours(remainingHours)} hrs',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: p.goalCardMuted,
+                          ),
                         ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
                     ),
-                  ],
-                ),
-              ],
+                    decoration: BoxDecoration(
+                      color: p.goalCardTrack,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            _buildGoalForecastLine(forecast),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: p.goalCardText,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: p.goalCardMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -973,6 +1042,285 @@ class _TodayViewState extends State<TodayView> {
     );
   }
 
+  static String _buildGoalForecastLine(OjtForecastResult forecast) {
+    final fmt = DateFormat('MMM d, yyyy');
+    switch (forecast.status) {
+      case OjtForecastStatus.completed:
+        return 'Goal reached · ${HoursCalculator.formatDecimalHours(forecast.completedHours)} hrs completed';
+      case OjtForecastStatus.ahead:
+        final dateStr = fmt.format(forecast.estimatedFinishDate!);
+        final days = forecast.workdaysAheadOfTarget;
+        return 'Est. finish: $dateStr · ${days}d ahead';
+      case OjtForecastStatus.onTrack:
+        final dateStr = fmt.format(forecast.estimatedFinishDate!);
+        return 'Est. finish: $dateStr · On track';
+      case OjtForecastStatus.behind:
+        final dateStr = fmt.format(forecast.estimatedFinishDate!);
+        return 'Est. finish: $dateStr · ${HoursCalculator.formatDecimalHours(forecast.shortfallHours)}h behind';
+      case OjtForecastStatus.openSchedule:
+        final dateStr = fmt.format(forecast.estimatedFinishDate!);
+        return 'Est. finish: $dateStr · ${forecast.workdaysNeeded} duty days';
+      case OjtForecastStatus.unachievable:
+        return 'Adjust workdays or shift rules to forecast';
+    }
+  }
+
+  static String _forecastHeadlineDate(OjtForecastResult forecast) {
+    if (forecast.status == OjtForecastStatus.completed) {
+      return 'Completed';
+    }
+    if (forecast.estimatedFinishDate == null) {
+      return 'Unavailable';
+    }
+    return DateFormat('EEE, MMM d, yyyy').format(forecast.estimatedFinishDate!);
+  }
+
+  static String _forecastGuidanceText(OjtForecastResult forecast) {
+    final fmt = DateFormat('MMM d, yyyy');
+    switch (forecast.status) {
+      case OjtForecastStatus.completed:
+        return 'You have met or exceeded your ${forecast.requiredHours.toStringAsFixed(0)}-hour OJT requirement.';
+      case OjtForecastStatus.ahead:
+        final target = fmt.format(forecast.targetEndDate!);
+        final days = forecast.workdaysAheadOfTarget;
+        return 'Finishing $days duty ${days == 1 ? "day" : "days"} ahead of your $target target.';
+      case OjtForecastStatus.onTrack:
+        final target = fmt.format(forecast.targetEndDate!);
+        return 'Right on pace to finish by your $target target.';
+      case OjtForecastStatus.behind:
+        final target = fmt.format(forecast.targetEndDate!);
+        final extraDays = forecast.extraOneHourOtDaysNeeded;
+        if (extraDays != null && extraDays > 0) {
+          return 'Short by ${HoursCalculator.formatDecimalHours(forecast.shortfallHours)} hrs for $target. Add +1h OT on $extraDays ${extraDays == 1 ? "day" : "days"} to catch up.';
+        }
+        return 'Projected past your $target target end date.';
+      case OjtForecastStatus.openSchedule:
+        return '${forecast.workdaysNeeded} remaining duty ${forecast.workdaysNeeded == 1 ? "day" : "days"} based on your active schedule.';
+      case OjtForecastStatus.unachievable:
+        return 'Enable at least one active workday and valid shift duration to compute your finish date.';
+    }
+  }
+
+  Future<void> _openForecastSheet(BuildContext context, DateTime now) async {
+    final palette = context.palette;
+    final currentSettings = widget.viewModel.settings;
+    int simulatedOtMinutes = currentSettings.defaultPlannedOtMinutes;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: palette.background,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final p = ctx.palette;
+            final settings = widget.viewModel.settings;
+            final simForecast = OjtForecastService.calculate(
+              settings: settings,
+              attendanceMap: widget.viewModel.attendanceMap,
+              customHolidays: widget.viewModel.customHolidays,
+              now: now,
+              dailyOtMinutesOverride: simulatedOtMinutes,
+            );
+            final simLabel = simulatedOtMinutes == 0
+                ? 'Regular shift'
+                : '+${_formatOtShort(simulatedOtMinutes)} OT';
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const MinimalSheetHandle(),
+                    const SizedBox(height: 16),
+                    const MinimalCardLabel('OJT FORECAST'),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Completion Planner',
+                      style: TextStyle(
+                        fontFamily: 'PlusJakartaSans',
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                        color: p.primaryText,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: p.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          MinimalCardLabel(
+                            'ESTIMATED COMPLETION',
+                            color: p.textSecondary,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _forecastHeadlineDate(simForecast),
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: p.primaryText,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _forecastGuidanceText(simForecast),
+                            style: TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 13,
+                              height: 1.45,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _ForecastMetricRow(
+                      label: 'Remaining Hours',
+                      value:
+                          '${HoursCalculator.formatDecimalHours(simForecast.remainingHours)} hrs',
+                    ),
+                    _ForecastMetricRow(
+                      label: 'Duty Days Needed',
+                      value: '${simForecast.workdaysNeeded} days',
+                    ),
+                    _ForecastMetricRow(
+                      label: 'Daily Rate ($simLabel)',
+                      value:
+                          '${HoursCalculator.formatDecimalHours(simForecast.effectiveDailyHours)} hrs/day',
+                    ),
+                    _ForecastMetricRow(
+                      label: 'Holidays Skipped',
+                      value: '${simForecast.holidaysSkipped}',
+                    ),
+                    if (simForecast.targetEndDate != null)
+                      _ForecastMetricRow(
+                        label: 'Target End Date',
+                        value: DateFormat('MMM d, yyyy')
+                            .format(simForecast.targetEndDate!),
+                      ),
+                    if (simForecast.isOtCappedByRule &&
+                        simulatedOtMinutes > 0) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: p.lightAccent,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Text(
+                          'Overtime rule is currently "Cap at shift end", so simulated OT does not add hours.',
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: p.accentDark,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    MinimalCardLabel(
+                      'WHAT-IF DAILY OT',
+                      color: p.textSecondary,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <int>[0, 60, 120, 180].map((otMins) {
+                        final selected = simulatedOtMinutes == otMins;
+                        final label = otMins == 0
+                            ? 'Regular'
+                            : '+${otMins ~/ 60}h OT';
+                        return GestureDetector(
+                          onTap: () => setSheetState(
+                            () => simulatedOtMinutes = otMins,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? p.primaryText
+                                  : p.surfaceSecondary,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: selected ? p.primaryText : p.border,
+                              ),
+                            ),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: selected
+                                    ? p.onPrimaryPill
+                                    : p.textSecondary,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    if (simulatedOtMinutes !=
+                        settings.defaultPlannedOtMinutes) ...<Widget>[
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await widget.viewModel.updateSettings(
+                            settings.copyWith(
+                              defaultPlannedOtMinutes: simulatedOtMinutes,
+                            ),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  simulatedOtMinutes == 0
+                                      ? 'Default daily OT set to Regular shift.'
+                                      : 'Default daily OT set to +${_formatOtShort(simulatedOtMinutes)}.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(
+                          simulatedOtMinutes == 0
+                              ? 'Apply Regular Shift as Default'
+                              : 'Apply +${_formatOtShort(simulatedOtMinutes)} as Default Daily OT',
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   static String _formatOtShort(int otMinutes) {
     final hours = otMinutes ~/ 60;
     final mins = otMinutes % 60;
@@ -1013,6 +1361,52 @@ class _SmallStepButton extends StatelessWidget {
             color: enabled ? p.primaryText : p.textTertiary,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ForecastMetricRow extends StatelessWidget {
+  const _ForecastMetricRow({
+    required this.label,
+    required this.value,
+  });
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 13,
+                color: p.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: p.primaryText,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
       ),
     );
   }

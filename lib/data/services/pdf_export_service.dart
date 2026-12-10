@@ -91,15 +91,12 @@ class PdfExportService {
     return null;
   }
 
-  /// Generates the 2-week Daily Attendance Report PDF with an explicit blank
-  /// separator row between Week 1 and Week 2.
-  Future<Uint8List> buildDailyAttendancePdf({
+  Future<({
+    Uint8List? leftBytes,
+    Uint8List? rightBytes,
+    Uint8List? headerBannerBytes,
+  })> _loadHeaderAssets({
     required OjtSettings settings,
-    required OjtTwoWeekPair pair,
-    required Map<String, AttendanceEntry> attendanceMap,
-    Map<String, HolidayEntry> customHolidays = const <String, HolidayEntry>{},
-    DateTime? periodStartOverride,
-    DateTime? periodEndOverride,
     Uint8List? leftLogoBytes,
     Uint8List? rightLogoBytes,
     Uint8List? combinedHeaderBytes,
@@ -129,10 +126,118 @@ class PdfExportService {
                 const <String>['assets/logos/plpandccsheader.png'],
               )
             : null);
+    return (
+      leftBytes: leftBytes,
+      rightBytes: rightBytes,
+      headerBannerBytes: headerBannerBytes,
+    );
+  }
+
+  /// Generates the 2-week Daily Attendance Report PDF with an explicit blank
+  /// separator row between Week 1 and Week 2.
+  Future<Uint8List> buildDailyAttendancePdf({
+    required OjtSettings settings,
+    required OjtTwoWeekPair pair,
+    required Map<String, AttendanceEntry> attendanceMap,
+    Map<String, HolidayEntry> customHolidays = const <String, HolidayEntry>{},
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+    Uint8List? leftLogoBytes,
+    Uint8List? rightLogoBytes,
+    Uint8List? combinedHeaderBytes,
+    bool loadAssetLogos = true,
+  }) async {
+    final assets = await _loadHeaderAssets(
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
 
     final doc = pw.Document();
     final pageFormat = resolvePageFormat(settings.pagePreset);
 
+    _appendDailyAttendancePage(
+      doc: doc,
+      pageFormat: pageFormat,
+      settings: settings,
+      pair: pair,
+      attendanceMap: attendanceMap,
+      customHolidays: customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+      leftBytes: assets.leftBytes,
+      rightBytes: assets.rightBytes,
+      headerBannerBytes: assets.headerBannerBytes,
+    );
+
+    return doc.save();
+  }
+
+  /// Compiles all provided 2-week [pairs] into a single multi-section Daily
+  /// Attendance PDF for end-of-OJT submission.
+  Future<Uint8List> buildCompiledDailyAttendancePdf({
+    required OjtSettings settings,
+    required List<OjtTwoWeekPair> pairs,
+    required Map<String, AttendanceEntry> attendanceMap,
+    Map<String, HolidayEntry> customHolidays = const <String, HolidayEntry>{},
+    Uint8List? leftLogoBytes,
+    Uint8List? rightLogoBytes,
+    Uint8List? combinedHeaderBytes,
+    bool loadAssetLogos = true,
+  }) async {
+    final assets = await _loadHeaderAssets(
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
+
+    final doc = pw.Document();
+    final pageFormat = resolvePageFormat(settings.pagePreset);
+    final effectivePairs = pairs.isNotEmpty
+        ? pairs
+        : <OjtTwoWeekPair>[
+            WeekOrganizer.buildTwoWeekPair(
+              1,
+              settings,
+              attendanceMap: attendanceMap,
+              customHolidays: customHolidays,
+            ),
+          ];
+
+    for (final pair in effectivePairs) {
+      _appendDailyAttendancePage(
+        doc: doc,
+        pageFormat: pageFormat,
+        settings: settings,
+        pair: pair,
+        attendanceMap: attendanceMap,
+        customHolidays: customHolidays,
+        leftBytes: assets.leftBytes,
+        rightBytes: assets.rightBytes,
+        headerBannerBytes: assets.headerBannerBytes,
+      );
+    }
+
+    return doc.save();
+  }
+
+  void _appendDailyAttendancePage({
+    required pw.Document doc,
+    required PdfPageFormat pageFormat,
+    required OjtSettings settings,
+    required OjtTwoWeekPair pair,
+    required Map<String, AttendanceEntry> attendanceMap,
+    required Map<String, HolidayEntry> customHolidays,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+    Uint8List? leftBytes,
+    Uint8List? rightBytes,
+    Uint8List? headerBannerBytes,
+  }) {
     final rawStart = periodStartOverride ?? pair.periodStart;
     final rawEnd = periodEndOverride ?? pair.periodEnd;
     final periodStart = DateTime(rawStart.year, rawStart.month, rawStart.day);
@@ -374,8 +479,6 @@ class PdfExportService {
         ],
       ),
     );
-
-    return doc.save();
   }
 
   /// Generates the 1-week OJT Weekly Progress Report PDF using `MultiPage`
@@ -392,34 +495,100 @@ class PdfExportService {
     Uint8List? combinedHeaderBytes,
     bool loadAssetLogos = true,
   }) async {
-    final leftBytes = leftLogoBytes ??
-        (loadAssetLogos
-            ? await _tryLoadAssetOrFile(
-                settings.leftLogoPath,
-                const <String>[
-                  'assets/logos/plplogo.png',
-                  'assets/logos/plp_logo.png',
-                ],
-              )
-            : null);
-    final rightBytes = rightLogoBytes ??
-        (loadAssetLogos
-            ? await _tryLoadAssetOrFile(
-                settings.rightLogoPath,
-                const <String>['assets/logos/ccs_logo.png'],
-              )
-            : null);
-    final headerBannerBytes = combinedHeaderBytes ??
-        (loadAssetLogos
-            ? await _tryLoadAssetOrFile(
-                null,
-                const <String>['assets/logos/plpandccsheader.png'],
-              )
-            : null);
+    final assets = await _loadHeaderAssets(
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
 
     final doc = pw.Document();
     final pageFormat = resolvePageFormat(settings.pagePreset);
 
+    _appendWeeklyProgressPage(
+      doc: doc,
+      pageFormat: pageFormat,
+      settings: settings,
+      week: week,
+      progressMap: progressMap,
+      customHolidays: customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+      leftBytes: assets.leftBytes,
+      rightBytes: assets.rightBytes,
+      headerBannerBytes: assets.headerBannerBytes,
+    );
+
+    return doc.save();
+  }
+
+  /// Compiles all provided [weeks] into a single multi-section Weekly Progress
+  /// PDF for end-of-OJT submission.
+  Future<Uint8List> buildCompiledWeeklyProgressPdf({
+    required OjtSettings settings,
+    required List<OjtWeekRange> weeks,
+    required Map<String, WeeklyProgressEntry> progressMap,
+    Map<String, HolidayEntry> customHolidays = const <String, HolidayEntry>{},
+    Uint8List? leftLogoBytes,
+    Uint8List? rightLogoBytes,
+    Uint8List? combinedHeaderBytes,
+    bool loadAssetLogos = true,
+  }) async {
+    final assets = await _loadHeaderAssets(
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
+
+    final doc = pw.Document();
+    final pageFormat = resolvePageFormat(settings.pagePreset);
+    final effectiveWeeks = weeks.isNotEmpty
+        ? weeks
+        : <OjtWeekRange>[
+            WeekOrganizer.buildWeek(
+              1,
+              settings,
+              loggedDateKeys: progressMap.entries
+                  .where((e) => !e.value.isEmpty)
+                  .map((e) => e.key)
+                  .toSet(),
+              customHolidays: customHolidays,
+            ),
+          ];
+
+    for (final week in effectiveWeeks) {
+      _appendWeeklyProgressPage(
+        doc: doc,
+        pageFormat: pageFormat,
+        settings: settings,
+        week: week,
+        progressMap: progressMap,
+        customHolidays: customHolidays,
+        leftBytes: assets.leftBytes,
+        rightBytes: assets.rightBytes,
+        headerBannerBytes: assets.headerBannerBytes,
+      );
+    }
+
+    return doc.save();
+  }
+
+  void _appendWeeklyProgressPage({
+    required pw.Document doc,
+    required PdfPageFormat pageFormat,
+    required OjtSettings settings,
+    required OjtWeekRange week,
+    required Map<String, WeeklyProgressEntry> progressMap,
+    required Map<String, HolidayEntry> customHolidays,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+    Uint8List? leftBytes,
+    Uint8List? rightBytes,
+    Uint8List? headerBannerBytes,
+  }) {
     final rawStart = periodStartOverride ?? week.effectiveStart;
     final rawEnd = periodEndOverride ?? week.effectiveEnd;
     final periodStart = DateTime(rawStart.year, rawStart.month, rawStart.day);
@@ -558,8 +727,6 @@ class PdfExportService {
         ],
       ),
     );
-
-    return doc.save();
   }
 
   pw.Widget _buildInstitutionHeader({

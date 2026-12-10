@@ -26,6 +26,13 @@ class NotificationService {
   static const String _channelDescription =
       'Offline reminders for OJT Time-In, Time-Out, and Overtime targets.';
 
+  static const String _onDutyChannelId = 'ojtracker_on_duty';
+  static const String _onDutyChannelName = 'On Duty Status';
+  static const String _onDutyChannelDescription =
+      'Quiet ongoing status notification while you are clocked in.';
+  static const int _onDutyNotificationId = 8888;
+  static const int _testNotificationId = 9999;
+
   final bool _enablePlatformCalls;
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -56,6 +63,16 @@ class NotificationService {
         importance: Importance.high,
       ),
     );
+    await androidPlugin?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _onDutyChannelId,
+        _onDutyChannelName,
+        description: _onDutyChannelDescription,
+        importance: Importance.low,
+        playSound: false,
+        enableVibration: false,
+      ),
+    );
     _initialized = true;
   }
 
@@ -68,11 +85,29 @@ class NotificationService {
     return granted ?? true;
   }
 
+  Future<bool> canScheduleExactAlarms() async {
+    if (!_enablePlatformCalls) return false;
+    await initialize();
+    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    final allowed = await androidPlugin?.canScheduleExactNotifications();
+    return allowed ?? true;
+  }
+
+  Future<bool> requestExactAlarmPermission() async {
+    if (!_enablePlatformCalls) return false;
+    await initialize();
+    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    final granted = await androidPlugin?.requestExactAlarmsPermission();
+    return granted ?? true;
+  }
+
   Future<void> sendTestNotification() async {
     if (!_enablePlatformCalls) return;
     await initialize();
     await _plugin.show(
-      9999,
+      _testNotificationId,
       'ojTracker Reminder Ready',
       'Shift notifications are active and work 100% offline.',
       const NotificationDetails(
@@ -96,15 +131,29 @@ class NotificationService {
     if (!_enablePlatformCalls) return;
     await initialize();
 
-    await _plugin.cancelAll();
-    if (!settings.notificationsEnabled) return;
+    final pending = await _plugin.pendingNotificationRequests();
+    for (final req in pending) {
+      if (req.id != _onDutyNotificationId && req.id != _testNotificationId) {
+        await _plugin.cancel(req.id);
+      }
+    }
 
     final now = nowOverride ?? DateTime.now();
+    if (!settings.notificationsEnabled) {
+      await _syncOnDutyNotification(
+        settings: settings,
+        attendanceMap: attendanceMap,
+        now: now,
+      );
+      return;
+    }
     final startAnchor = PhHolidayCalendar.parseDateKey(settings.ojtStartDate);
     final startNorm =
         DateTime(startAnchor.year, startAnchor.month, startAnchor.day);
     final endCap = _parseEndCap(settings.ojtEndDate);
     final excludedSet = settings.excludedDates.toSet();
+    final bool useExact =
+        settings.useExactAlarms && await canScheduleExactAlarms();
 
     for (int dayOffset = 0; dayOffset < 14; dayOffset++) {
       final date = DateTime(now.year, now.month, now.day + dayOffset);
@@ -150,6 +199,7 @@ class NotificationService {
             title: 'Time-In Soon',
             body:
                 'Your OJT shift begins in ${settings.preReminderMinutes} minutes ($inLabel).',
+            useExactAlarms: useExact,
           );
         }
 
@@ -159,6 +209,7 @@ class NotificationService {
           now: now,
           title: 'Time-In Reminder',
           body: 'It is $inLabel — time to log your OJT Time-In.',
+          useExactAlarms: useExact,
         );
       }
 
@@ -180,6 +231,7 @@ class NotificationService {
             title: 'Time-Out Soon',
             body:
                 'Your OJT shift$otSuffix ends in ${settings.preReminderMinutes} minutes ($outLabel).',
+            useExactAlarms: useExact,
           );
         }
 
@@ -189,8 +241,71 @@ class NotificationService {
           now: now,
           title: 'Time-Out Reminder',
           body: 'It is $outLabel — time to log your OJT Time-Out$otSuffix.',
+          useExactAlarms: useExact,
         );
       }
+    }
+
+    await _syncOnDutyNotification(
+      settings: settings,
+      attendanceMap: attendanceMap,
+      now: now,
+    );
+  }
+
+  Future<void> _syncOnDutyNotification({
+    required OjtSettings settings,
+    required Map<String, AttendanceEntry> attendanceMap,
+    required DateTime now,
+  }) async {
+    final todayEntry = attendanceMap[PhHolidayCalendar.toDateKey(now)];
+    final isActiveOnDuty = settings.showOnDutyNotification &&
+        todayEntry != null &&
+        todayEntry.status == AttendanceStatus.present &&
+        todayEntry.timeInMinutes != null &&
+        todayEntry.timeOutMinutes == null &&
+        todayEntry.manualHoursOverride == null;
+
+    if (!isActiveOnDuty) {
+      try {
+        await _plugin.cancel(_onDutyNotificationId);
+      } catch (_) {}
+      return;
+    }
+
+    final timeInMins = todayEntry.timeInMinutes!;
+    final timeInDateTime = _dateAtMinutes(now, timeInMins);
+    final effectiveEndMins =
+        settings.shiftEndMinutes + todayEntry.plannedOtMinutes;
+    final inLabel = HoursCalculator.formatTimeWithPeriod(timeInMins);
+    final outLabel = HoursCalculator.formatTimeWithPeriod(effectiveEndMins);
+    final otSuffix = todayEntry.plannedOtMinutes > 0
+        ? ' (${_formatOt(todayEntry.plannedOtMinutes)})'
+        : '';
+
+    try {
+      await _plugin.show(
+        _onDutyNotificationId,
+        'On Duty · ojTracker',
+        'Timed in at $inLabel · Target out $outLabel$otSuffix',
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _onDutyChannelId,
+            _onDutyChannelName,
+            channelDescription: _onDutyChannelDescription,
+            importance: Importance.low,
+            priority: Priority.low,
+            ongoing: true,
+            autoCancel: false,
+            onlyAlertOnce: true,
+            showWhen: true,
+            usesChronometer: true,
+            when: timeInDateTime.millisecondsSinceEpoch,
+          ),
+        ),
+      );
+    } catch (_) {
+      // Never allow notification permission denial to interrupt time logging.
     }
   }
 
@@ -200,6 +315,7 @@ class NotificationService {
     required DateTime now,
     required String title,
     required String body,
+    bool useExactAlarms = false,
   }) async {
     if (!when.isAfter(now)) return;
     final scheduled = tz.TZDateTime(
@@ -210,27 +326,45 @@ class NotificationService {
       when.hour,
       when.minute,
     );
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        _channelName,
+        channelDescription: _channelDescription,
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
     try {
       await _plugin.zonedSchedule(
         id,
         title,
         body,
         scheduled,
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _channelId,
-            _channelName,
-            channelDescription: _channelDescription,
-            importance: Importance.high,
-            priority: Priority.high,
-          ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        details,
+        androidScheduleMode: useExactAlarms
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
     } catch (_) {
-      // Never allow scheduling edge errors to interrupt attendance logging.
+      if (useExactAlarms) {
+        try {
+          await _plugin.zonedSchedule(
+            id,
+            title,
+            body,
+            scheduled,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+          );
+        } catch (_) {
+          // Never allow scheduling edge errors to interrupt attendance logging.
+        }
+      }
     }
   }
 

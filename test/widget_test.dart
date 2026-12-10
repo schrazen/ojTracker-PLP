@@ -7,9 +7,12 @@ import 'package:ojt_tracker/domain/models/attendance_entry.dart';
 import 'package:ojt_tracker/domain/models/holiday_entry.dart';
 import 'package:ojt_tracker/domain/models/ojt_settings.dart';
 import 'package:ojt_tracker/domain/models/weekly_progress_entry.dart';
+import 'package:ojt_tracker/domain/services/backup_service.dart';
+import 'package:ojt_tracker/domain/services/ph_holiday_calendar.dart';
 import 'package:ojt_tracker/main.dart';
 import 'package:ojt_tracker/ui/core/widgets/pixel_cat_loader.dart';
 import 'package:ojt_tracker/ui/features/attendance/attendance_view.dart';
+import 'package:ojt_tracker/ui/features/reports/reports_view.dart';
 import 'package:ojt_tracker/ui/features/settings/settings_view.dart';
 import 'package:ojt_tracker/ui/view_models/ojt_view_model.dart';
 
@@ -68,6 +71,25 @@ class _InMemoryOjtRepository extends OjtRepository {
   @override
   Future<void> deleteCustomHoliday(String dateKey) async {
     _holidays.remove(dateKey);
+  }
+
+  @override
+  Future<void> restoreAllData({
+    required OjtSettings settings,
+    required List<AttendanceEntry> attendance,
+    required List<WeeklyProgressEntry> progress,
+    required List<HolidayEntry> customHolidays,
+  }) async {
+    _settings = settings;
+    _attendance
+      ..clear()
+      ..addEntries(attendance.map((e) => MapEntry(e.dateKey, e)));
+    _progress
+      ..clear()
+      ..addEntries(progress.map((e) => MapEntry(e.dateKey, e)));
+    _holidays
+      ..clear()
+      ..addEntries(customHolidays.map((e) => MapEntry(e.dateKey, e)));
   }
 }
 
@@ -264,6 +286,12 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
+      find.text('Strict Exact-Time Reminders'),
+      250,
+      scrollable: settingsScroll,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(
       find.text('CALCULATION & EXPORT'),
       250,
       scrollable: settingsScroll,
@@ -276,9 +304,32 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     await tester.scrollUntilVisible(
+      find.text('APP & UPDATES'),
+      250,
+      scrollable: settingsScroll,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(
       find.text('CUSTOM HOLIDAYS'),
       250,
       scrollable: settingsScroll,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Reports'));
+    await tester.pump();
+    final reportsScroll = find
+        .descendant(
+          of: find.byType(ReportsView),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('FULL OJT COMPILATION'),
+      250,
+      scrollable: reportsScroll,
     );
     expect(tester.takeException(), isNull);
   });
@@ -409,5 +460,175 @@ void main() {
     await vm.removeExcludedDate('2026-12-10');
     await tester.pump();
     expect(find.textContaining('Dec 10, 2026'), findsOneWidget);
+  });
+
+  testWidgets('Goal forecast sheet, duty chips, and Paste Backup restore work end-to-end',
+      (WidgetTester tester) async {
+    final repo = _InMemoryOjtRepository();
+    final vm = OjtViewModel(
+      repository: repo,
+      notificationService: NotificationService.disabled(),
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(OjtTrackerApp(viewModel: vm));
+    await tester.pump();
+
+    // 1. Scroll Goal card solidly into view, inspect forecast text, and tap to open Completion Planner
+    await tester.scrollUntilVisible(
+      find.text('Lunch Break Deduction (1 hr)'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    expect(find.textContaining('Est. finish:'), findsOneWidget);
+
+    await tester.tap(find.textContaining('Est. finish:'));
+    await tester.pumpAndSettle();
+    expect(find.text('Completion Planner'), findsOneWidget);
+    expect(find.text('+1h OT'), findsOneWidget);
+
+    await tester.tap(find.text('+1h OT'));
+    await tester.pump();
+    expect(find.text('Apply +1h as Default Daily OT'), findsOneWidget);
+
+    await tester.tap(find.text('Apply +1h as Default Daily OT'));
+    await tester.pumpAndSettle();
+    expect(vm.settings.defaultPlannedOtMinutes, 60);
+
+    // 2. Time-In then Time-Out shows snackbar with Log Duties -> opens Progress editor + Quick Duty Chips
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 600));
+    await tester.pump();
+    await vm.timeInNow(DateTime.now().subtract(const Duration(hours: 2)));
+    await tester.pump();
+
+    final timeOutFinder = find.text('Time Out');
+    await tester.tap(timeOutFinder);
+    await tester.pumpAndSettle();
+
+    // Dismiss Time Guard dialog if prompted (depending on local clock vs default 8am-5pm)
+    if (find.text('Time Out').evaluate().length > 1 ||
+        find.textContaining('Early').evaluate().isNotEmpty ||
+        find.text('Continue').evaluate().isNotEmpty ||
+        find.text('Confirm').evaluate().isNotEmpty) {
+      final buttons = find.byType(FilledButton);
+      if (buttons.evaluate().isNotEmpty) {
+        await tester.tap(buttons.last);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    expect(find.text('Log Duties'), findsOneWidget);
+    await tester.tap(find.text('Log Duties'));
+    await tester.pumpAndSettle();
+
+    // Editor opens automatically with QUICK DUTY CHIPS
+    expect(find.text('WEEKLY PROGRESS ENTRY'), findsOneWidget);
+    expect(find.text('QUICK DUTY CHIPS'), findsOneWidget);
+
+    await tester.tap(find.text('+ Save Chip'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Duty template'),
+      'Monitored ticketing queue',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(vm.settings.savedDutySnippets, <String>['Monitored ticketing queue']);
+    await tester.tap(find.text('+ Monitored ticketing queue'));
+    await tester.pump();
+    await tester.tap(find.text('Save Progress'));
+    await tester.pumpAndSettle();
+
+    final todayKey = PhHolidayCalendar.toDateKey(DateTime.now());
+    expect(
+      vm.progressMap[todayKey]?.duties,
+      contains('Monitored ticketing queue'),
+    );
+
+    // 3. Settings: Ongoing On Duty Notification toggle + Paste Backup JSON restore
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    expect(find.text('Ongoing "On Duty" Notification'), findsOneWidget);
+
+    final settingsScroll = find
+        .descendant(
+          of: find.byType(SettingsView),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('BACKUP & RESTORE'),
+      250,
+      scrollable: settingsScroll,
+    );
+    expect(find.text('BACKUP & RESTORE'), findsOneWidget);
+
+    final backupJson = BackupService.encodeBackupJson(
+      settings: const OjtSettings(
+        givenName: 'Maria',
+        familyName: 'Santos',
+        ojtStartDate: '2026-12-07',
+      ),
+      attendanceMap: const <String, AttendanceEntry>{
+        '2026-12-07': AttendanceEntry(
+          dateKey: '2026-12-07',
+          status: AttendanceStatus.present,
+          manualHoursOverride: 8.0,
+        ),
+      },
+      progressMap: const <String, WeeklyProgressEntry>{},
+      customHolidays: const <String, HolidayEntry>{},
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Reset Settings to Defaults'),
+      250,
+      scrollable: settingsScroll,
+    );
+    await tester.pump();
+    expect(find.text('APP & UPDATES'), findsOneWidget);
+    expect(find.text('Check for Updates'), findsOneWidget);
+
+    await tester.tap(find.text('Paste Backup JSON'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Backup JSON'),
+      backupJson,
+    );
+    await tester.tap(find.text('Validate'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Restore Backup?'), findsOneWidget);
+    expect(find.textContaining('Santos Maria'), findsOneWidget);
+    await tester.tap(find.text('Restore Backup'));
+    await tester.pumpAndSettle();
+
+    expect(vm.settings.givenName, 'Maria');
+    expect(vm.totalRenderedHours, 8.0);
+
+    // 4. Reports tab shows Full OJT Compilation section
+    await tester.tap(find.text('Reports'));
+    await tester.pump();
+    final reportsScroll = find
+        .descendant(
+          of: find.byType(ReportsView),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('All Weekly Progress (Compiled PDF)'),
+      250,
+      scrollable: reportsScroll,
+    );
+    expect(find.text('FULL OJT COMPILATION'), findsOneWidget);
+    expect(find.text('All Daily Attendance (Compiled PDF)'), findsOneWidget);
+    expect(find.text('All Weekly Progress (Compiled PDF)'), findsOneWidget);
   });
 }

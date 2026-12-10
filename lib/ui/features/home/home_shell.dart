@@ -28,6 +28,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
+  DateTime? _pendingProgressDate;
   late bool _splashHoldActive;
   Timer? _splashTimer;
 
@@ -91,9 +92,25 @@ class _HomeShellState extends State<HomeShell> {
           content = const AppStartupSplash(key: ValueKey<bool>(true));
         } else {
           final pages = <Widget>[
-            TodayView(viewModel: widget.viewModel),
+            TodayView(
+              viewModel: widget.viewModel,
+              onOpenProgressForDate: (date) {
+                setState(() {
+                  _pendingProgressDate = date;
+                  _selectedIndex = 2;
+                });
+              },
+            ),
             AttendanceView(viewModel: widget.viewModel),
-            ProgressView(viewModel: widget.viewModel),
+            ProgressView(
+              viewModel: widget.viewModel,
+              pendingOpenDate: _pendingProgressDate,
+              onPendingOpenDateHandled: () {
+                if (mounted && _pendingProgressDate != null) {
+                  setState(() => _pendingProgressDate = null);
+                }
+              },
+            ),
             ReportsView(viewModel: widget.viewModel),
             SettingsView(viewModel: widget.viewModel),
           ];

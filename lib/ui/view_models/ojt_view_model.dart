@@ -8,6 +8,7 @@ import '../../domain/models/attendance_entry.dart';
 import '../../domain/models/holiday_entry.dart';
 import '../../domain/models/ojt_settings.dart';
 import '../../domain/models/weekly_progress_entry.dart';
+import '../../domain/services/backup_service.dart';
 import '../../domain/services/hours_calculator.dart';
 import '../../domain/services/ph_holiday_calendar.dart';
 import '../../domain/services/week_organizer.dart';
@@ -346,6 +347,9 @@ class OjtViewModel extends ChangeNotifier {
   Future<bool> requestNotificationPermission() =>
       _notificationService.requestPermissions();
 
+  Future<bool> requestExactAlarmPermission() =>
+      _notificationService.requestExactAlarmPermission();
+
   Future<void> sendTestNotification() =>
       _notificationService.sendTestNotification();
 
@@ -426,8 +430,150 @@ class OjtViewModel extends ChangeNotifier {
     );
   }
 
+  int _lastRelevantWeek({required Iterable<String> dateKeys}) {
+    int lastWeek = currentWeekNumber();
+    final rawEnd = _settings.ojtEndDate?.trim();
+    if (rawEnd != null && rawEnd.isNotEmpty) {
+      try {
+        final endWeek = WeekOrganizer.weekNumberForDate(
+          PhHolidayCalendar.parseDateKey(rawEnd),
+          _settings,
+        );
+        if (endWeek > lastWeek) lastWeek = endWeek;
+      } catch (_) {}
+    }
+    for (final key in dateKeys) {
+      try {
+        final w = WeekOrganizer.weekNumberForDate(
+          PhHolidayCalendar.parseDateKey(key),
+          _settings,
+        );
+        if (w > lastWeek) lastWeek = w;
+      } catch (_) {}
+    }
+    return lastWeek < 1 ? 1 : lastWeek;
+  }
+
+  /// Builds all two-week attendance pairs for full-OJT compilation export.
+  List<OjtTwoWeekPair> buildCompilationAttendancePairs() {
+    final loggedKeys = _attendanceMap.entries
+        .where((e) => e.value.hasLoggedActivity)
+        .map((e) => e.key)
+        .toSet();
+    final lastWeek = _lastRelevantWeek(dateKeys: loggedKeys);
+    final maxPair = ((lastWeek < 2 ? 2 : lastWeek) + 1) ~/ 2;
+    final allPairs = List<OjtTwoWeekPair>.generate(
+      maxPair,
+      (i) => buildTwoWeekPair(i + 1),
+    );
+    if (!_settings.exportLoggedDaysOnly) {
+      return allPairs;
+    }
+    final filtered = allPairs.where((pair) {
+      final dates = <DateTime>[...pair.week1.dates, ...pair.week2.dates];
+      return dates.any(
+        (d) => loggedKeys.contains(PhHolidayCalendar.toDateKey(d)),
+      );
+    }).toList(growable: false);
+    return filtered.isNotEmpty ? filtered : <OjtTwoWeekPair>[buildTwoWeekPair(1)];
+  }
+
+  /// Builds all weekly progress ranges for full-OJT compilation export.
+  List<OjtWeekRange> buildCompilationProgressWeeks() {
+    final loggedKeys = _progressMap.entries
+        .where((e) => !e.value.isEmpty)
+        .map((e) => e.key)
+        .toSet();
+    final lastWeek = _lastRelevantWeek(dateKeys: loggedKeys);
+    final allWeeks = List<OjtWeekRange>.generate(
+      lastWeek,
+      (i) => buildWeek(i + 1),
+    );
+    if (!_settings.exportLoggedDaysOnly) {
+      return allWeeks;
+    }
+    final filtered = allWeeks.where((week) {
+      return week.dates.any(
+        (d) => loggedKeys.contains(PhHolidayCalendar.toDateKey(d)),
+      );
+    }).toList(growable: false);
+    return filtered.isNotEmpty ? filtered : <OjtWeekRange>[buildWeek(1)];
+  }
+
+  Future<Uint8List> buildCompiledDailyAttendancePdf() {
+    return _repository.exportCompiledDailyAttendancePdf(
+      settings: _settings,
+      pairs: buildCompilationAttendancePairs(),
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+    );
+  }
+
+  Future<Uint8List> buildCompiledWeeklyProgressPdf() {
+    return _repository.exportCompiledWeeklyProgressPdf(
+      settings: _settings,
+      weeks: buildCompilationProgressWeeks(),
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+    );
+  }
+
   String formatTodayHours(AttendanceEntry? entry) {
     if (entry == null) return '-';
     return HoursCalculator.formatDecimalHours(computeHours(entry));
+  }
+
+  String exportBackupJson({DateTime? now}) {
+    return BackupService.encodeBackupJson(
+      settings: _settings,
+      attendanceMap: _attendanceMap,
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+      exportedAt: now,
+    );
+  }
+
+  OjtBackupBundle parseBackupJson(String rawJson) {
+    return BackupService.parseBackupJson(rawJson);
+  }
+
+  Future<void> restoreFromBackup(OjtBackupBundle bundle) async {
+    await _repository.restoreAllData(
+      settings: bundle.settings,
+      attendance: bundle.attendance,
+      progress: bundle.weeklyProgress,
+      customHolidays: bundle.customHolidays,
+    );
+    _settings = bundle.settings;
+    _attendanceMap = <String, AttendanceEntry>{
+      for (final e in bundle.attendance) e.dateKey: e,
+    };
+    _progressMap = <String, WeeklyProgressEntry>{
+      for (final e in bundle.weeklyProgress) e.dateKey: e,
+    };
+    _customHolidays = <String, HolidayEntry>{
+      for (final e in bundle.customHolidays) e.dateKey: e,
+    };
+    notifyListeners();
+    await _syncNotifications();
+  }
+
+  Future<void> addDutySnippet(String rawSnippet) async {
+    final trimmed = rawSnippet.trim();
+    if (trimmed.isEmpty) return;
+    final lower = trimmed.toLowerCase();
+    if (_settings.savedDutySnippets.any((s) => s.toLowerCase() == lower)) {
+      return;
+    }
+    final next = <String>[..._settings.savedDutySnippets, trimmed];
+    await updateSettings(_settings.copyWith(savedDutySnippets: next));
+  }
+
+  Future<void> removeDutySnippet(String snippet) async {
+    final next = _settings.savedDutySnippets
+        .where((s) => s != snippet)
+        .toList(growable: false);
+    if (next.length == _settings.savedDutySnippets.length) return;
+    await updateSettings(_settings.copyWith(savedDutySnippets: next));
   }
 }
