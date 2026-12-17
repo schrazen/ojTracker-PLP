@@ -61,10 +61,13 @@ class _TodayViewState extends State<TodayView> {
     DateTime now,
     HolidayEntry? holiday,
   ) async {
+    final todayKey = PhHolidayCalendar.toDateKey(now);
+    final todayEntry = widget.viewModel.attendanceMap[todayKey];
     final guard = TimeGuardService.evaluateTimeIn(
       now: now,
       settings: widget.viewModel.settings,
       holiday: holiday,
+      entry: todayEntry,
     );
     if (guard.requiresPrompt) {
       final confirmed = await _showGuardDialog(context, guard);
@@ -80,27 +83,30 @@ class _TodayViewState extends State<TodayView> {
     bool isDoubleOt,
   ) async {
     final settings = widget.viewModel.settings;
+    final todayKey = PhHolidayCalendar.toDateKey(now);
+    final todayEntry = widget.viewModel.attendanceMap[todayKey];
     final guard = TimeGuardService.evaluateTimeOut(
       now: now,
       settings: settings,
       plannedOtMinutes: plannedOtMinutes,
       isDoubleOt: isDoubleOt,
+      entry: todayEntry,
     );
     final nowMins = now.hour * 60 + now.minute;
     final creditedMins = HoursCalculator.computeCreditedTimeOutMinutes(
       nowMinutes: nowMins,
       settings: settings,
       plannedOtMinutes: plannedOtMinutes,
+      shiftEndMinutesOverride: todayEntry?.shiftEndMinutes,
     );
 
     int? overrideMins;
     bool usedCreditedOut = false;
 
     if (guard.requiresPrompt && guard.isEarlyTimeOut && plannedOtMinutes > 0) {
-      final key = PhHolidayCalendar.toDateKey(now);
-      final baseEntry = widget.viewModel.attendanceMap[key] ??
+      final baseEntry = widget.viewModel.attendanceMap[todayKey] ??
           AttendanceEntry(
-            dateKey: key,
+            dateKey: todayKey,
             status: AttendanceStatus.present,
             timeInMinutes: nowMins,
           );
@@ -145,8 +151,7 @@ class _TodayViewState extends State<TodayView> {
 
     await widget.viewModel.timeOutNow(now, overrideMins);
     if (!context.mounted) return;
-    final key = PhHolidayCalendar.toDateKey(now);
-    final updated = widget.viewModel.attendanceMap[key];
+    final updated = widget.viewModel.attendanceMap[todayKey];
     final loggedMins = updated?.timeOutMinutes ?? (overrideMins ?? nowMins);
     final hrs = updated != null ? widget.viewModel.computeHours(updated) : null;
     final hrsText = hrs != null
@@ -327,6 +332,71 @@ class _TodayViewState extends State<TodayView> {
     return result ?? false;
   }
 
+  Future<void> _handleMarkHolidayTap(
+    BuildContext context,
+    DateTime now,
+    HolidayEntry holiday,
+    AttendanceEntry? entry,
+  ) async {
+    final hasLoggedHours = entry != null &&
+        (entry.timeInMinutes != null ||
+            entry.timeOutMinutes != null ||
+            entry.manualHoursOverride != null);
+    if (hasLoggedHours) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) {
+          final p = ctx.palette;
+          final details = <String>[
+            if (entry.timeInMinutes != null)
+              'Time-In ${HoursCalculator.formatTimeWithPeriod(entry.timeInMinutes)}',
+            if (entry.timeOutMinutes != null)
+              'Time-Out ${HoursCalculator.formatTimeWithPeriod(entry.timeOutMinutes)}',
+            if (entry.manualHoursOverride != null)
+              'Manual Hours ${entry.manualHoursOverride!.toStringAsFixed(1)}',
+          ].join(' • ');
+          return AlertDialog(
+            title: Text(
+              'Mark as Holiday?',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: p.primaryText,
+              ),
+            ),
+            content: Text(
+              'Today already has logged activity ($details). Marking today as ${holiday.name} will replace the logged status.',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                height: 1.45,
+                color: p.textSecondary,
+              ),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: p.primaryText,
+                  foregroundColor: p.onPrimaryPill,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Mark Holiday'),
+              ),
+            ],
+          );
+        },
+      );
+      if (confirmed != true) return;
+    }
+    await widget.viewModel.markAsHoliday(now, note: holiday.name);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
@@ -340,6 +410,12 @@ class _TodayViewState extends State<TodayView> {
     final plannedOt = widget.viewModel.effectivePlannedOtForDate(now);
     final isDoubleOt =
         widget.viewModel.isDoubleOtForDate(now) && plannedOt > 0;
+    final effectiveShiftStart =
+        entry?.shiftStartMinutes ?? settings.shiftStartMinutes;
+    final effectiveShiftEndBase =
+        entry?.shiftEndMinutes ?? settings.shiftEndMinutes;
+    final hasCustomShift = effectiveShiftStart != settings.shiftStartMinutes ||
+        effectiveShiftEndBase != settings.shiftEndMinutes;
 
     final hasTimeIn = entry?.status == AttendanceStatus.present &&
         entry?.timeInMinutes != null;
@@ -389,9 +465,9 @@ class _TodayViewState extends State<TodayView> {
       if (liveMins > 0) {
         timeSummary = '$inStr – now (${_formatOtShort(liveMins)})';
       } else if (settings.useShiftClamping &&
-          nowMins < settings.shiftStartMinutes) {
+          nowMins < effectiveShiftStart) {
         timeSummary =
-            '$inStr – starts ${HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes)}';
+            '$inStr – starts ${HoursCalculator.formatTimeWithPeriod(effectiveShiftStart)}';
       } else {
         timeSummary = '$inStr – now';
       }
@@ -440,15 +516,16 @@ class _TodayViewState extends State<TodayView> {
       settings: settings,
       plannedOtMinutes: plannedOt,
       isDoubleOt: isDoubleOt,
+      shiftEndMinutesOverride: entry?.shiftEndMinutes,
     );
-    final effectiveShiftEnd = settings.shiftEndMinutes + plannedOt;
+    final effectiveShiftEnd = effectiveShiftEndBase + plannedOt;
     final otLabel = plannedOt > 0
         ? (isDoubleOt
             ? ' (+${_formatOtShort(plannedOt)} 2× OT)'
             : ' (+${_formatOtShort(plannedOt)} OT)')
         : '';
     final shiftSummary = settings.useShiftClamping
-        ? 'Shift ${HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes)} – ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}$otLabel'
+        ? 'Shift ${HoursCalculator.formatTimeWithPeriod(effectiveShiftStart)} – ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}$otLabel'
         : 'Exact Elapsed Time$otLabel';
     final lunchSummary =
         settings.deductLunchBreak ? 'Lunch -1 hr' : 'Lunch Included';
@@ -632,6 +709,65 @@ class _TodayViewState extends State<TodayView> {
                     color: p.textSecondary,
                   ),
                 ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    if (hasCustomShift) ...<Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.lightAccent,
+                          borderRadius: BorderRadius.circular(9999),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Text(
+                          'Custom Shift',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: p.accentDark,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: () => showAttendanceEditorSheet(
+                        context: context,
+                        viewModel: widget.viewModel,
+                        date: now,
+                        detectedHoliday: holiday,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.surfaceSecondary,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Text(
+                          'Edit Time / Shift',
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: p.accentDark,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -669,9 +805,11 @@ class _TodayViewState extends State<TodayView> {
                   if (entry?.status != AttendanceStatus.holiday) ...<Widget>[
                     const SizedBox(width: 8),
                     GestureDetector(
-                      onTap: () => widget.viewModel.markAsHoliday(
+                      onTap: () => _handleMarkHolidayTap(
+                        context,
                         now,
-                        note: holiday.name,
+                        holiday,
+                        entry,
                       ),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -898,7 +1036,7 @@ class _TodayViewState extends State<TodayView> {
                             ? 'Leave ${HoursCalculator.formatTimeWithPeriod(physicalShiftEnd)} → ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}'
                             : (plannedOt > 0
                                 ? 'Target Out: ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd)}'
-                                : 'Regular ${HoursCalculator.formatTimeWithPeriod(settings.shiftEndMinutes)}'),
+                                : 'Regular ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEndBase)}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

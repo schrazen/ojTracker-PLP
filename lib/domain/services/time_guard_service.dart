@@ -1,3 +1,4 @@
+import '../models/attendance_entry.dart';
 import '../models/holiday_entry.dart';
 import '../models/ojt_settings.dart';
 import 'hours_calculator.dart';
@@ -41,10 +42,13 @@ class TimeGuardService {
   static const int _normalLateToleranceMins = 15;
   static const int _farDeviationMins = 90;
 
+  /// Evaluates a Time-In attempt. When [entry] is supplied, its per-day shift
+  /// snapshot (`shiftStartMinutes`) takes precedence over global settings.
   static TimeGuardResult evaluateTimeIn({
     required DateTime now,
     required OjtSettings settings,
     required HolidayEntry? holiday,
+    AttendanceEntry? entry,
   }) {
     if (!settings.enableTimeGuardWarnings) {
       return TimeGuardResult.ok;
@@ -69,10 +73,11 @@ class TimeGuardService {
       );
     }
 
+    final shiftStart = entry?.shiftStartMinutes ?? settings.shiftStartMinutes;
     final currentMins = now.hour * 60 + now.minute;
-    final diff = currentMins - settings.shiftStartMinutes;
+    final diff = currentMins - shiftStart;
     final shiftStartLabel =
-        HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes);
+        HoursCalculator.formatTimeWithPeriod(shiftStart);
     final nowLabel = HoursCalculator.formatTimeWithPeriod(currentMins);
 
     if (diff >= -_normalEarlyToleranceMins && diff <= _normalLateToleranceMins) {
@@ -113,24 +118,29 @@ class TimeGuardService {
     );
   }
 
+  /// Evaluates a Time-Out attempt. When [entry] is supplied, its per-day shift
+  /// snapshot (`shiftEndMinutes`) drives the target instead of global settings.
   static TimeGuardResult evaluateTimeOut({
     required DateTime now,
     required OjtSettings settings,
     required int plannedOtMinutes,
     bool isDoubleOt = false,
+    AttendanceEntry? entry,
   }) {
     if (!settings.enableTimeGuardWarnings) {
       return TimeGuardResult.ok;
     }
 
+    final shiftEnd = entry?.shiftEndMinutes ?? settings.shiftEndMinutes;
     final currentMins = now.hour * 60 + now.minute;
     final physicalTarget = HoursCalculator.physicalTargetOutMinutes(
       settings: settings,
       plannedOtMinutes: plannedOtMinutes,
       isDoubleOt: isDoubleOt,
+      shiftEndMinutesOverride: shiftEnd,
     );
     final creditedTarget =
-        settings.shiftEndMinutes + (plannedOtMinutes > 0 ? plannedOtMinutes : 0);
+        shiftEnd + (plannedOtMinutes > 0 ? plannedOtMinutes : 0);
     final diff = currentMins - physicalTarget;
     final targetLabel = HoursCalculator.formatTimeWithPeriod(physicalTarget);
     final creditedLabel = HoursCalculator.formatTimeWithPeriod(creditedTarget);

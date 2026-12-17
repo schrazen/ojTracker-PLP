@@ -29,21 +29,26 @@ class HoursCalculator {
       return null;
     }
 
+    // Prefer the per-day shift snapshot when present so later Settings changes
+    // never retroactively alter already-logged hours.
+    final shiftStart = entry.shiftStartMinutes ?? settings.shiftStartMinutes;
+    final shiftEnd = entry.shiftEndMinutes ?? settings.shiftEndMinutes;
+
     int effectiveStart;
     int effectiveEnd;
 
     if (settings.useShiftClamping) {
-      effectiveStart = math.max(timeIn, settings.shiftStartMinutes);
-      if (timeOut <= settings.shiftEndMinutes) {
+      effectiveStart = math.max(timeIn, shiftStart);
+      if (timeOut <= shiftEnd) {
         effectiveEnd = timeOut;
       } else {
         switch (settings.overtimeRule) {
           case OvertimeRule.capAtRegular:
-            effectiveEnd = settings.shiftEndMinutes;
+            effectiveEnd = shiftEnd;
             break;
           case OvertimeRule.wholeHourOnly:
-            final wholeOtHours = (timeOut - settings.shiftEndMinutes) ~/ 60;
-            effectiveEnd = settings.shiftEndMinutes + wholeOtHours * 60;
+            final wholeOtHours = (timeOut - shiftEnd) ~/ 60;
+            effectiveEnd = shiftEnd + wholeOtHours * 60;
             break;
           case OvertimeRule.exactMinutes:
             effectiveEnd = timeOut;
@@ -81,24 +86,33 @@ class HoursCalculator {
       return 0;
     }
     final timeIn = entry.timeInMinutes!;
-    final nowMinutes = now.hour * 60 + now.minute;
-    if (nowMinutes <= timeIn) {
-      return 0;
+    final shiftStart = entry.shiftStartMinutes ?? settings.shiftStartMinutes;
+    final shiftEnd = entry.shiftEndMinutes ?? settings.shiftEndMinutes;
+    int nowMinutes = now.hour * 60 + now.minute;
+
+    if (settings.useShiftClamping) {
+      if (nowMinutes <= timeIn) {
+        return 0;
+      }
+    } else if (nowMinutes < timeIn) {
+      // Support live overnight shifts when shift clamping is disabled: the
+      // wall clock has already crossed midnight into the next day.
+      nowMinutes += 1440;
     }
 
     final int effectiveStart = settings.useShiftClamping
-        ? math.max(timeIn, settings.shiftStartMinutes)
+        ? math.max(timeIn, shiftStart)
         : timeIn;
     int effectiveEnd = nowMinutes;
 
-    if (settings.useShiftClamping && nowMinutes > settings.shiftEndMinutes) {
+    if (settings.useShiftClamping && nowMinutes > shiftEnd) {
       switch (settings.overtimeRule) {
         case OvertimeRule.capAtRegular:
-          effectiveEnd = settings.shiftEndMinutes;
+          effectiveEnd = shiftEnd;
           break;
         case OvertimeRule.wholeHourOnly:
-          final wholeOtHours = (nowMinutes - settings.shiftEndMinutes) ~/ 60;
-          effectiveEnd = settings.shiftEndMinutes + wholeOtHours * 60;
+          final wholeOtHours = (nowMinutes - shiftEnd) ~/ 60;
+          effectiveEnd = shiftEnd + wholeOtHours * 60;
           break;
         case OvertimeRule.exactMinutes:
           effectiveEnd = nowMinutes;
@@ -169,28 +183,47 @@ class HoursCalculator {
 
   /// Physical target Time-Out minutes for a shift. Under 2x OT credit, the
   /// required physical overtime stay is half of [plannedOtMinutes].
+  ///
+  /// [shiftEndMinutesOverride] lets callers use a per-day shift snapshot
+  /// instead of the global [OjtSettings.shiftEndMinutes].
   static int physicalTargetOutMinutes({
     required OjtSettings settings,
-    required int plannedOtMinutes,
+    int plannedOtMinutes = 0,
     bool isDoubleOt = false,
+    int? shiftEndMinutesOverride,
   }) {
+    final shiftEnd = shiftEndMinutesOverride ?? settings.shiftEndMinutes;
     final safeOt = math.max(0, plannedOtMinutes);
     if (!isDoubleOt || safeOt <= 0) {
-      return settings.shiftEndMinutes + safeOt;
+      return shiftEnd + safeOt;
     }
-    return settings.shiftEndMinutes + (safeOt ~/ 2);
+    return shiftEnd + (safeOt ~/ 2);
   }
 
   /// Computes natural shifted Time-Out minutes (`max(targetEnd, now + bonus)`)
   /// so clocking out under 2x OT preserves full credited hours without
   /// unnatural exact `:00` timestamps when staying a few minutes past leave time.
+  ///
+  /// When the clock-out already reaches the credited target, the logged time is
+  /// returned as-is so 2x OT never double-credits late clock-outs.
   static int computeCreditedTimeOutMinutes({
     required int nowMinutes,
     required OjtSettings settings,
-    required int plannedOtMinutes,
+    int plannedOtMinutes = 0,
+    bool isDoubleOt = false,
+    int? shiftEndMinutesOverride,
   }) {
+    final shiftEnd = shiftEndMinutesOverride ?? settings.shiftEndMinutes;
     final safeOt = math.max(0, plannedOtMinutes);
-    final targetEnd = settings.shiftEndMinutes + safeOt;
+    final targetEnd = shiftEnd + safeOt;
+
+    // Already at or past the credited target: keep the real clock-out time.
+    if (nowMinutes >= targetEnd) {
+      return nowMinutes.clamp(0, 1439);
+    }
+
+    // Only shift the logged time when the user leaves before the credited
+    // target (e.g., leaving at the 2x physical target still logs full OT).
     final bonus = safeOt > 0 ? (safeOt - (safeOt ~/ 2)) : 0;
     return math.max(targetEnd, nowMinutes + bonus).clamp(0, 1439);
   }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../data/repositories/ojt_repository.dart';
 import '../../data/services/notification_service.dart';
@@ -10,6 +11,7 @@ import '../../domain/models/ojt_settings.dart';
 import '../../domain/models/weekly_progress_entry.dart';
 import '../../domain/services/backup_service.dart';
 import '../../domain/services/hours_calculator.dart';
+import '../../domain/services/ojt_forecast_service.dart';
 import '../../domain/services/ph_holiday_calendar.dart';
 import '../../domain/services/week_organizer.dart';
 
@@ -64,6 +66,7 @@ class OjtViewModel extends ChangeNotifier {
       _attendanceMap = results[1] as Map<String, AttendanceEntry>;
       _progressMap = results[2] as Map<String, WeeklyProgressEntry>;
       _customHolidays = results[3] as Map<String, HolidayEntry>;
+      await _backfillShiftSnapshotsV4();
       await _syncNotifications();
     } catch (e) {
       _errorMessage = 'Failed to load local OJT data: $e';
@@ -240,19 +243,68 @@ class OjtViewModel extends ChangeNotifier {
     await saveAttendance(existing.copyWith(isDoubleOt: false));
   }
 
+  Future<void> _backfillShiftSnapshotsV4() async {
+    final updatedMap = Map<String, AttendanceEntry>.from(_attendanceMap);
+    final toPersist = <AttendanceEntry>[];
+    for (final entry in _attendanceMap.values) {
+      if (entry.status == AttendanceStatus.present &&
+          entry.hasLoggedActivity &&
+          entry.shiftStartMinutes == null &&
+          entry.shiftEndMinutes == null) {
+        final snapshot = entry.copyWith(
+          shiftStartMinutes: _settings.shiftStartMinutes,
+          shiftEndMinutes: _settings.shiftEndMinutes,
+        );
+        updatedMap[entry.dateKey] = snapshot;
+        toPersist.add(snapshot);
+      }
+    }
+    if (toPersist.isEmpty) return;
+
+    for (final entry in toPersist) {
+      await _repository.saveAttendance(entry);
+    }
+    _attendanceMap = updatedMap;
+  }
+
+  AttendanceEntry _withShiftSnapshot(
+    AttendanceEntry entry,
+    AttendanceEntry? existing,
+  ) {
+    if (entry.status != AttendanceStatus.present) return entry;
+    final shiftStart = entry.shiftStartMinutes ??
+        existing?.shiftStartMinutes ??
+        _settings.shiftStartMinutes;
+    final shiftEnd = entry.shiftEndMinutes ??
+        existing?.shiftEndMinutes ??
+        _settings.shiftEndMinutes;
+    if (entry.shiftStartMinutes == shiftStart &&
+        entry.shiftEndMinutes == shiftEnd) {
+      return entry;
+    }
+    return entry.copyWith(
+      shiftStartMinutes: shiftStart,
+      shiftEndMinutes: shiftEnd,
+    );
+  }
+
   Future<void> timeInNow([DateTime? now]) async {
     final dt = now ?? DateTime.now();
     final key = PhHolidayCalendar.toDateKey(dt);
     final minutes = dt.hour * 60 + dt.minute;
     final existing = _attendanceMap[key];
-    final updated = (existing ??
-            AttendanceEntry(
-              dateKey: key,
-              plannedOtMinutes: _settings.defaultPlannedOtMinutes,
-            ))
-        .copyWith(
+    final base = existing ??
+        AttendanceEntry(
+          dateKey: key,
+          plannedOtMinutes: _settings.defaultPlannedOtMinutes,
+        );
+    final updated = base.copyWith(
       status: AttendanceStatus.present,
       timeInMinutes: minutes,
+      shiftStartMinutes:
+          base.shiftStartMinutes ?? existing?.shiftStartMinutes ?? _settings.shiftStartMinutes,
+      shiftEndMinutes:
+          base.shiftEndMinutes ?? existing?.shiftEndMinutes ?? _settings.shiftEndMinutes,
     );
     await saveAttendance(updated);
   }
@@ -263,33 +315,45 @@ class OjtViewModel extends ChangeNotifier {
     final minutes =
         (timeOutMinutesOverride ?? (dt.hour * 60 + dt.minute)).clamp(0, 1439);
     final existing = _attendanceMap[key];
-    final updated = (existing ??
-            AttendanceEntry(
-              dateKey: key,
-              plannedOtMinutes: _settings.defaultPlannedOtMinutes,
-            ))
-        .copyWith(
+    final base = existing ??
+        AttendanceEntry(
+          dateKey: key,
+          plannedOtMinutes: _settings.defaultPlannedOtMinutes,
+        );
+    final updated = base.copyWith(
       status: AttendanceStatus.present,
       timeOutMinutes: minutes,
+      shiftStartMinutes:
+          base.shiftStartMinutes ?? existing?.shiftStartMinutes ?? _settings.shiftStartMinutes,
+      shiftEndMinutes:
+          base.shiftEndMinutes ?? existing?.shiftEndMinutes ?? _settings.shiftEndMinutes,
     );
     await saveAttendance(updated);
   }
 
   Future<void> markAsHoliday(DateTime date, {String note = ''}) async {
     final key = PhHolidayCalendar.toDateKey(date);
-    final updated = AttendanceEntry(
-      dateKey: key,
-      status: AttendanceStatus.holiday,
-      note: note,
-    );
+    final existing = _attendanceMap[key];
+    final updated = existing != null
+        ? existing.copyWith(
+            status: AttendanceStatus.holiday,
+            note: note.isEmpty ? existing.note : note,
+          )
+        : AttendanceEntry(
+            dateKey: key,
+            status: AttendanceStatus.holiday,
+            note: note,
+          );
     await saveAttendance(updated);
   }
 
   Future<void> saveAttendance(AttendanceEntry entry) async {
-    await _repository.saveAttendance(entry);
+    final existing = _attendanceMap[entry.dateKey];
+    final entryToSave = _withShiftSnapshot(entry, existing);
+    await _repository.saveAttendance(entryToSave);
     _attendanceMap = <String, AttendanceEntry>{
       ..._attendanceMap,
-      entry.dateKey: entry,
+      entryToSave.dateKey: entryToSave,
     };
     notifyListeners();
     await _syncNotifications();
@@ -587,6 +651,7 @@ class OjtViewModel extends ChangeNotifier {
     _customHolidays = <String, HolidayEntry>{
       for (final e in bundle.customHolidays) e.dateKey: e,
     };
+    await _backfillShiftSnapshotsV4();
     notifyListeners();
     await _syncNotifications();
   }
@@ -608,5 +673,36 @@ class OjtViewModel extends ChangeNotifier {
         .toList(growable: false);
     if (next.length == _settings.savedDutySnippets.length) return;
     await updateSettings(_settings.copyWith(savedDutySnippets: next));
+  }
+
+  String generateTextSummary() {
+    final target = _settings.requiredTotalHours > 0
+        ? _settings.requiredTotalHours
+        : 486.0;
+    final total = totalRenderedHours;
+    final pct = target > 0 ? (total / target * 100).toStringAsFixed(1) : '0.0';
+    final forecast = OjtForecastService.calculate(
+      settings: _settings,
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+    );
+    final estFinish = forecast.estimatedFinishDate != null
+        ? DateFormat('MMM d, yyyy').format(forecast.estimatedFinishDate!)
+        : 'Completed / N/A';
+    final loggedDays =
+        _attendanceMap.values.where((e) => e.hasLoggedActivity).length;
+
+    return '''📋 OJT PROGRESS SUMMARY — ojTracker-PLP
+Student: ${_settings.fullNameDisplay.isNotEmpty ? _settings.fullNameDisplay : 'Not Set'}
+Partner: ${_settings.trainingPartner.isNotEmpty ? _settings.trainingPartner : 'Not Set'}
+Department: ${_settings.departmentAssigned.isNotEmpty ? _settings.departmentAssigned : 'Not Set'}
+-------------------------------------
+Rendered Hours: ${total.toStringAsFixed(2)} / ${target.toStringAsFixed(1)} hrs ($pct%)
+Pacing Status: ${forecast.status.name.toUpperCase()}
+Estimated Finish: $estFinish
+Days Logged: $loggedDays days
+-------------------------------------
+Generated via ojTracker-PLP
+''';
   }
 }

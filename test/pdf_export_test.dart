@@ -8,6 +8,40 @@ import 'package:ojt_tracker/domain/models/ojt_settings.dart';
 import 'package:ojt_tracker/domain/models/weekly_progress_entry.dart';
 import 'package:ojt_tracker/domain/services/week_organizer.dart';
 
+/// Extracts visible PDF text strings by inflating FlateDecode content streams.
+String _extractPdfText(List<int> bytes) {
+  final raw = latin1.decode(bytes);
+  final chunks = <String>[];
+  var decodedAny = false;
+  final streamPattern = RegExp(r'stream\r?\n');
+  for (final match in streamPattern.allMatches(raw)) {
+    final end = raw.indexOf('endstream', match.end);
+    if (end < 0) continue;
+    final compressed = latin1.encode(raw.substring(match.end, end));
+    try {
+      final decompressed = ZLibDecoder().convert(compressed);
+      final text = latin1.decode(decompressed, allowInvalid: true);
+      if (text.contains('Tj') || text.contains('TJ')) {
+        chunks.add(text);
+        decodedAny = true;
+      }
+    } catch (_) {
+      // Ignore non-Flate or binary substreams.
+    }
+  }
+  if (!decodedAny) {
+    chunks.add(raw);
+  }
+  final out = StringBuffer();
+  final literalPattern = RegExp(r'\(((?:\\.|[^\\()])*)\)');
+  for (final chunk in chunks) {
+    for (final literal in literalPattern.allMatches(chunk)) {
+      out.writeln(literal.group(1));
+    }
+  }
+  return out.toString();
+}
+
 void main() {
   const service = PdfExportService();
   const settings = OjtSettings(
@@ -267,5 +301,116 @@ void main() {
     );
     expect(ascii.decode(bytes.sublist(0, 5)), '%PDF-');
     expect(bytes.length, greaterThan(1500));
+  });
+
+  test(
+      'removeExtraPdfRows trims trailing blanks while keeping Week 1/Week 2 rows',
+      () async {
+    final attendance = <String, AttendanceEntry>{
+      '2026-12-01': const AttendanceEntry(
+        dateKey: '2026-12-01',
+        timeInMinutes: 480,
+        timeOutMinutes: 1020,
+      ),
+      '2026-12-09': const AttendanceEntry(
+        dateKey: '2026-12-09',
+        timeInMinutes: 480,
+        timeOutMinutes: 1020,
+      ),
+    };
+    final baseSettings = settings.copyWith(exportLoggedDaysOnly: false);
+    final pair = WeekOrganizer.buildTwoWeekPair(
+      1,
+      baseSettings,
+      attendanceMap: attendance,
+    );
+
+    final paddedBytes = await service.buildDailyAttendancePdf(
+      settings: baseSettings.copyWith(removeExtraPdfRows: false),
+      pair: pair,
+      attendanceMap: attendance,
+      loadAssetLogos: false,
+    );
+    final trimmedBytes = await service.buildDailyAttendancePdf(
+      settings: baseSettings.copyWith(removeExtraPdfRows: true),
+      pair: pair,
+      attendanceMap: attendance,
+      loadAssetLogos: false,
+    );
+
+    expect(ascii.decode(paddedBytes.sublist(0, 5)), '%PDF-');
+    expect(ascii.decode(trimmedBytes.sublist(0, 5)), '%PDF-');
+    expect(paddedBytes.length, greaterThan(trimmedBytes.length));
+
+    final trimmedText =
+        _extractPdfText(trimmedBytes).replaceAll(RegExp(r'\s+'), ' ');
+    expect(trimmedText, contains('Dec 1, 2026'));
+    expect(trimmedText, contains('Dec 9, 2026'));
+    expect(
+      trimmedText.indexOf('Dec 1, 2026'),
+      lessThan(trimmedText.indexOf('Dec 9, 2026')),
+    );
+
+    final week = WeekOrganizer.buildWeek(1, settings);
+    final progress = <String, WeeklyProgressEntry>{
+      '2026-12-03': const WeeklyProgressEntry(
+        dateKey: '2026-12-03',
+        duties: <String>['Configured workstation'],
+      ),
+    };
+    final paddedProgress = await service.buildWeeklyProgressPdf(
+      settings: settings.copyWith(removeExtraPdfRows: false),
+      week: week,
+      progressMap: progress,
+      loadAssetLogos: false,
+    );
+    final trimmedProgress = await service.buildWeeklyProgressPdf(
+      settings: settings.copyWith(removeExtraPdfRows: true),
+      week: week,
+      progressMap: progress,
+      loadAssetLogos: false,
+    );
+    expect(ascii.decode(paddedProgress.sublist(0, 5)), '%PDF-');
+    expect(ascii.decode(trimmedProgress.sublist(0, 5)), '%PDF-');
+    expect(paddedProgress.length, greaterThan(trimmedProgress.length));
+    expect(
+      _extractPdfText(trimmedProgress).replaceAll(RegExp(r'\s+'), ' '),
+      contains('December 3, 2026'),
+    );
+  });
+
+  test('Daily Attendance PDF respects per-entry shift snapshots', () async {
+    final changedSettings = settings.copyWith(
+      shiftStartMinutes: 540, // 9:00 AM
+      shiftEndMinutes: 1110, // 6:30 PM
+      overtimeRule: OvertimeRule.capAtRegular,
+      exportLoggedDaysOnly: true,
+      removeExtraPdfRows: true,
+    );
+    final attendance = <String, AttendanceEntry>{
+      '2026-12-01': const AttendanceEntry(
+        dateKey: '2026-12-01',
+        timeInMinutes: 480,
+        timeOutMinutes: 1020,
+        shiftStartMinutes: 480,
+        shiftEndMinutes: 1020,
+      ),
+    };
+    final pair = WeekOrganizer.buildTwoWeekPair(
+      1,
+      changedSettings,
+      attendanceMap: attendance,
+    );
+    final bytes = await service.buildDailyAttendancePdf(
+      settings: changedSettings,
+      pair: pair,
+      attendanceMap: attendance,
+      loadAssetLogos: false,
+    );
+
+    expect(ascii.decode(bytes.sublist(0, 5)), '%PDF-');
+    final text = _extractPdfText(bytes);
+    expect(text, contains('8.0'));
+    expect(text, isNot(contains('7.0')));
   });
 }

@@ -358,10 +358,18 @@ class PdfExportService {
 
     appendWeekRows(week2Dates);
 
-    // Pad with blank bordered rows to preserve the full-form layout proportions.
+    // Pad with blank bordered rows to preserve the full-form layout proportions,
+    // unless the user opted to remove unused trailing rows. Keep a single blank
+    // row when there are no data rows at all.
     final minDataRows = settings.pagePreset == PdfPagePreset.letter ? 16 : 20;
-    while (tableRows.length - 1 < minDataRows) {
-      tableRows.add(_attendanceBlankRow());
+    if (settings.removeExtraPdfRows) {
+      if (tableRows.length == 1) {
+        tableRows.add(_attendanceBlankRow());
+      }
+    } else {
+      while (tableRows.length - 1 < minDataRows) {
+        tableRows.add(_attendanceBlankRow());
+      }
     }
 
     doc.addPage(
@@ -644,17 +652,34 @@ class PdfExportService {
       );
     }
 
-    // Ensure at least 5 rows on an empty week so the blank form prints neatly.
-    while (tableRows.length - 1 < 5) {
-      tableRows.add(
-        _progressDataRow(
-          dateText: '',
-          duties: const <String>[],
-          problems: const <String>[],
-          remarks: '',
-          minHeight: 72,
-        ),
-      );
+    // Ensure at least 5 rows on an empty week when padding is enabled so the
+    // blank form prints neatly. When removing extra rows, keep just one blank
+    // row if there are no data rows at all.
+    const minDataRows = 5;
+    if (settings.removeExtraPdfRows) {
+      if (tableRows.length == 1) {
+        tableRows.add(
+          _progressDataRow(
+            dateText: '',
+            duties: const <String>[],
+            problems: const <String>[],
+            remarks: '',
+            minHeight: 72,
+          ),
+        );
+      }
+    } else {
+      while (tableRows.length - 1 < minDataRows) {
+        tableRows.add(
+          _progressDataRow(
+            dateText: '',
+            duties: const <String>[],
+            problems: const <String>[],
+            remarks: '',
+            minHeight: 72,
+          ),
+        );
+      }
     }
 
     doc.addPage(

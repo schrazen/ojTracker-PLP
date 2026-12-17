@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -219,47 +219,94 @@ class _ReportsViewState extends State<ReportsView> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  MinimalCard(
+                   MinimalCard(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 18,
                       vertical: 14,
                     ),
                     borderRadius: 20,
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'Logged Days Only',
-                                style: TextStyle(
-                                  fontFamily: 'PlusJakartaSans',
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: pal.primaryText,
-                                ),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'Logged Days Only',
+                                    style: TextStyle(
+                                      fontFamily: 'PlusJakartaSans',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: pal.primaryText,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    settings.exportLoggedDaysOnly
+                                        ? 'Only dates with saved input are printed'
+                                        : 'Prints all scheduled workdays in range',
+                                    style: TextStyle(
+                                      fontFamily: 'PlusJakartaSans',
+                                      fontSize: 12,
+                                      color: pal.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                settings.exportLoggedDaysOnly
-                                    ? 'Only dates with saved input are printed'
-                                    : 'Prints all scheduled workdays in range',
-                                style: TextStyle(
-                                  fontFamily: 'PlusJakartaSans',
-                                  fontSize: 12,
-                                  color: pal.textSecondary,
-                                ),
+                            ),
+                            const SizedBox(width: 12),
+                            MinimalToggle(
+                              value: settings.exportLoggedDaysOnly,
+                              onChanged: (val) => widget.viewModel.updateSettings(
+                                settings.copyWith(exportLoggedDaysOnly: val),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 12),
-                        MinimalToggle(
-                          value: settings.exportLoggedDaysOnly,
-                          onChanged: (val) => widget.viewModel.updateSettings(
-                            settings.copyWith(exportLoggedDaysOnly: val),
-                          ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Divider(),
+                        ),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'Remove Unused Trailing Rows',
+                                    style: TextStyle(
+                                      fontFamily: 'PlusJakartaSans',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: pal.primaryText,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    settings.removeExtraPdfRows
+                                        ? 'Removes extra blank rows below entries (keeps week separator)'
+                                        : 'Pads tables with blank rows to fill form layout',
+                                    style: TextStyle(
+                                      fontFamily: 'PlusJakartaSans',
+                                      fontSize: 12,
+                                      color: pal.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            MinimalToggle(
+                              value: settings.removeExtraPdfRows,
+                              onChanged: (val) => widget.viewModel.updateSettings(
+                                settings.copyWith(removeExtraPdfRows: val),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -779,6 +826,56 @@ class _ReportsViewState extends State<ReportsView> {
                     ],
                   ),
                 ),
+                const SizedBox(height: 16),
+                _WeekSectionHeader(
+                  title: 'QUICK EXPORT',
+                  rangeText: 'Clipboard Text Summary',
+                ),
+                MinimalCard(
+                  padding: const EdgeInsets.all(16),
+                  borderRadius: 20,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'OJT Progress Text Summary',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: pal.primaryText,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Copy a formatted plain-text summary of your hours, pacing, and completion stats to share via chat or notes.',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            final summary =
+                                widget.viewModel.generateTextSummary();
+                            Clipboard.setData(ClipboardData(text: summary));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('OJT Summary copied to clipboard!'),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_outlined, size: 18),
+                          label: const Text('📋 Copy OJT Summary'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
               ),
             ),
@@ -848,5 +945,43 @@ class _ReportsViewState extends State<ReportsView> {
         setState(() => _isExporting = false);
       }
     }
+  }
+}
+
+class _WeekSectionHeader extends StatelessWidget {
+  const _WeekSectionHeader({
+    required this.title,
+    required this.rangeText,
+  });
+
+  final String title;
+  final String rangeText;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10, top: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          MinimalCardLabel(title, color: p.textSecondary),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              rangeText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: p.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -204,12 +204,19 @@ class OjtForecastService {
       final bool isScheduledWorkday = settings.workDays.contains(d.weekday) &&
           !excludedSet.contains(key) &&
           (entry == null || entry.status == AttendanceStatus.present);
+      final bool hasLoggedPresentDay = entry != null &&
+          entry.status == AttendanceStatus.present &&
+          entry.hasLoggedActivity;
 
       if (!isTodayLive) {
         if (!isScheduledWorkday) {
           continue;
         }
-        if (holiday != null && !settings.includeUnloggedHolidays) {
+        // A holiday that was actually logged as Present still counts as work,
+        // even when unlogged holidays are otherwise excluded from the forecast.
+        if (holiday != null &&
+            !settings.includeUnloggedHolidays &&
+            !hasLoggedPresentDay) {
           if (estimatedFinishDate == null) {
             holidaysSkipped++;
           }
@@ -217,9 +224,20 @@ class OjtForecastService {
         }
       }
 
-      final int dayOt = dailyOtMinutesOverride ??
-          (entry != null ? entry.plannedOtMinutes : settings.defaultPlannedOtMinutes);
-      final double dayHrs = expectedDailyHours(settings, otMinutes: dayOt);
+      // Real logged hours (manual override or both times) always win over the
+      // projected schedule hours, including per-day shift snapshots.
+      final double dayHrs;
+      if (entry != null &&
+          entry.status == AttendanceStatus.present &&
+          (entry.manualHoursOverride != null || entry.hasBothTimes)) {
+        dayHrs = HoursCalculator.computeDecimalHours(entry, settings) ?? 0.0;
+      } else {
+        final int dayOt = dailyOtMinutesOverride ??
+            (entry != null
+                ? entry.plannedOtMinutes
+                : settings.defaultPlannedOtMinutes);
+        dayHrs = expectedDailyHours(settings, otMinutes: dayOt);
+      }
       if (dayHrs <= 0) {
         continue;
       }

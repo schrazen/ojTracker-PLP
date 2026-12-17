@@ -40,6 +40,8 @@ class AttendanceEntry {
     this.plannedOtMinutes = 0,
     this.isDoubleOt = false,
     this.note = '',
+    this.shiftStartMinutes,
+    this.shiftEndMinutes,
   });
 
   final String dateKey;
@@ -58,6 +60,10 @@ class AttendanceEntry {
   /// Whether overtime is double-credited (physical stay is half of [plannedOtMinutes]).
   final bool isDoubleOt;
   final String note;
+
+  /// Optional per-day shift schedule snapshot (minutes from midnight).
+  final int? shiftStartMinutes;
+  final int? shiftEndMinutes;
 
   bool get hasBothTimes => timeInMinutes != null && timeOutMinutes != null;
 
@@ -82,6 +88,10 @@ class AttendanceEntry {
     int? plannedOtMinutes,
     bool? isDoubleOt,
     String? note,
+    int? shiftStartMinutes,
+    bool clearShiftStart = false,
+    int? shiftEndMinutes,
+    bool clearShiftEnd = false,
   }) {
     return AttendanceEntry(
       dateKey: dateKey ?? this.dateKey,
@@ -96,6 +106,11 @@ class AttendanceEntry {
       plannedOtMinutes: plannedOtMinutes ?? this.plannedOtMinutes,
       isDoubleOt: isDoubleOt ?? this.isDoubleOt,
       note: note ?? this.note,
+      shiftStartMinutes: clearShiftStart
+          ? null
+          : (shiftStartMinutes ?? this.shiftStartMinutes),
+      shiftEndMinutes:
+          clearShiftEnd ? null : (shiftEndMinutes ?? this.shiftEndMinutes),
     );
   }
 
@@ -109,6 +124,8 @@ class AttendanceEntry {
       'planned_ot_minutes': plannedOtMinutes,
       'is_double_ot': isDoubleOt ? 1 : 0,
       'note': note,
+      'shift_start_minutes': shiftStartMinutes,
+      'shift_end_minutes': shiftEndMinutes,
     };
   }
 
@@ -123,6 +140,8 @@ class AttendanceEntry {
       plannedOtMinutes: (map['planned_ot_minutes'] as num?)?.toInt() ?? 0,
       isDoubleOt: rawDoubleOt == true || ((rawDoubleOt as num?)?.toInt() ?? 0) == 1,
       note: (map['note'] as String?) ?? '',
+      shiftStartMinutes: (map['shift_start_minutes'] as num?)?.toInt(),
+      shiftEndMinutes: (map['shift_end_minutes'] as num?)?.toInt(),
     );
   }
 

@@ -62,6 +62,14 @@ class _AttendanceViewState extends State<AttendanceView> {
         date: picked,
         detectedHoliday: widget.viewModel.lookupHoliday(picked),
       );
+      if (mounted) {
+        final targetWeek = widget.viewModel.currentWeekNumber(picked);
+        final targetPair = (targetWeek + 1) ~/ 2;
+        final maxPairs = widget.viewModel.maxSelectablePair;
+        setState(() {
+          _selectedPairIndex = targetPair.clamp(1, maxPairs);
+        });
+      }
     }
   }
 

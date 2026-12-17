@@ -179,14 +179,18 @@ class NotificationService {
 
       final plannedOt =
           entry != null ? entry.plannedOtMinutes : settings.defaultPlannedOtMinutes;
+      // Per-day shift snapshots override global Settings for dates with an entry.
+      final shiftStartMins =
+          entry?.shiftStartMinutes ?? settings.shiftStartMinutes;
+      final shiftEndMins = entry?.shiftEndMinutes ?? settings.shiftEndMinutes;
 
       final baseId = dayOffset * 10;
 
       // Schedule Time-In notifications if not already timed in.
       if (settings.notifyTimeIn && entry?.timeInMinutes == null) {
-        final targetIn = _dateAtMinutes(date, settings.shiftStartMinutes);
+        final targetIn = _dateAtMinutes(date, shiftStartMins);
         final inLabel =
-            HoursCalculator.formatTimeWithPeriod(settings.shiftStartMinutes);
+            HoursCalculator.formatTimeWithPeriod(shiftStartMins);
 
         if (settings.notificationMode == NotificationMode.withPreReminders &&
             settings.preReminderMinutes > 0) {
@@ -220,8 +224,9 @@ class NotificationService {
           settings: settings,
           plannedOtMinutes: plannedOt,
           isDoubleOt: isDoubleOt,
+          shiftEndMinutesOverride: shiftEndMins,
         );
-        final creditedEndMins = settings.shiftEndMinutes + plannedOt;
+        final creditedEndMins = shiftEndMins + plannedOt;
         final targetOut = _dateAtMinutes(date, physicalEndMins);
         final outLabel = HoursCalculator.formatTimeWithPeriod(physicalEndMins);
         final creditedLabel =
@@ -287,15 +292,17 @@ class NotificationService {
 
     final timeInMins = todayEntry.timeInMinutes!;
     final timeInDateTime = _dateAtMinutes(now, timeInMins);
+    final shiftEndMins =
+        todayEntry.shiftEndMinutes ?? settings.shiftEndMinutes;
     final isDoubleOt =
         todayEntry.isDoubleOt && todayEntry.plannedOtMinutes > 0;
     final physicalEndMins = HoursCalculator.physicalTargetOutMinutes(
       settings: settings,
       plannedOtMinutes: todayEntry.plannedOtMinutes,
       isDoubleOt: isDoubleOt,
+      shiftEndMinutesOverride: shiftEndMins,
     );
-    final creditedEndMins =
-        settings.shiftEndMinutes + todayEntry.plannedOtMinutes;
+    final creditedEndMins = shiftEndMins + todayEntry.plannedOtMinutes;
     final inLabel = HoursCalculator.formatTimeWithPeriod(timeInMins);
     final physicalLabel =
         HoursCalculator.formatTimeWithPeriod(physicalEndMins);

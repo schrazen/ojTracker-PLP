@@ -33,6 +33,13 @@ Future<void> showAttendanceEditorSheet({
   final noteController = TextEditingController(text: existing?.note ?? '');
   String? overrideError;
 
+  final globalSettings = viewModel.settings;
+  bool useCustomShift =
+      existing?.shiftStartMinutes != null || existing?.shiftEndMinutes != null;
+  int shiftStart =
+      existing?.shiftStartMinutes ?? globalSettings.shiftStartMinutes;
+  int shiftEnd = existing?.shiftEndMinutes ?? globalSettings.shiftEndMinutes;
+
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -47,8 +54,14 @@ Future<void> showAttendanceEditorSheet({
             final initial = current != null
                 ? TimeOfDay(hour: current ~/ 60, minute: current % 60)
                 : (isStart
-                    ? const TimeOfDay(hour: 8, minute: 0)
-                    : const TimeOfDay(hour: 17, minute: 0));
+                    ? TimeOfDay(
+                        hour: (shiftStart ~/ 60) % 24,
+                        minute: shiftStart % 60,
+                      )
+                    : TimeOfDay(
+                        hour: (shiftEnd ~/ 60) % 24,
+                        minute: shiftEnd % 60,
+                      ));
             final picked = await showTimePicker(
               context: ctx,
               initialTime: initial,
@@ -63,6 +76,84 @@ Future<void> showAttendanceEditorSheet({
                 }
               });
             }
+          }
+
+          Future<void> pickShift(bool isStart) async {
+            final current = isStart ? shiftStart : shiftEnd;
+            final picked = await showTimePicker(
+              context: ctx,
+              initialTime: TimeOfDay(
+                hour: (current ~/ 60) % 24,
+                minute: current % 60,
+              ),
+            );
+            if (picked != null) {
+              setSheetState(() {
+                final mins = picked.hour * 60 + picked.minute;
+                if (isStart) {
+                  shiftStart = mins;
+                } else {
+                  shiftEnd = mins;
+                }
+                useCustomShift = true;
+              });
+            }
+          }
+
+          int effectiveShiftStart() => useCustomShift
+              ? shiftStart
+              : globalSettings.shiftStartMinutes;
+          int effectiveShiftEnd() =>
+              useCustomShift ? shiftEnd : globalSettings.shiftEndMinutes;
+
+          double? previewHours;
+          if (status == AttendanceStatus.present &&
+              timeIn != null &&
+              timeOut != null) {
+            previewHours = HoursCalculator.computeDecimalHours(
+              AttendanceEntry(
+                dateKey: dateKey,
+                status: AttendanceStatus.present,
+                timeInMinutes: timeIn,
+                timeOutMinutes: timeOut,
+              ),
+              globalSettings.copyWith(
+                shiftStartMinutes: effectiveShiftStart(),
+                shiftEndMinutes: effectiveShiftEnd(),
+              ),
+            );
+          }
+
+          Widget choiceChip({
+            required bool selected,
+            required String label,
+            required VoidCallback onTap,
+          }) {
+            return GestureDetector(
+              onTap: onTap,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: selected ? p.primaryText : p.surfaceSecondary,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: selected ? p.primaryText : p.border,
+                  ),
+                ),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? p.onPrimaryPill : p.primaryText,
+                  ),
+                ),
+              ),
+            );
           }
 
           return Padding(
@@ -232,6 +323,105 @@ Future<void> showAttendanceEditorSheet({
                         errorText: overrideError,
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    const MinimalCardLabel('DAY SHIFT SCHEDULE'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        choiceChip(
+                          selected: !useCustomShift,
+                          label:
+                              'Default (${HoursCalculator.formatTimeWithPeriod(globalSettings.shiftStartMinutes)} – ${HoursCalculator.formatTimeWithPeriod(globalSettings.shiftEndMinutes)})',
+                          onTap: () => setSheetState(() {
+                            useCustomShift = false;
+                            shiftStart = globalSettings.shiftStartMinutes;
+                            shiftEnd = globalSettings.shiftEndMinutes;
+                          }),
+                        ),
+                        choiceChip(
+                          selected: useCustomShift,
+                          label: 'Custom Shift',
+                          onTap: () =>
+                              setSheetState(() => useCustomShift = true),
+                        ),
+                      ],
+                    ),
+                    if (useCustomShift) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                              ),
+                              onPressed: () => pickShift(true),
+                              icon: const Icon(Icons.schedule_rounded, size: 18),
+                              label: Text(
+                                'Shift In: ${HoursCalculator.formatTimeWithPeriod(shiftStart)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 12,
+                                ),
+                              ),
+                              onPressed: () => pickShift(false),
+                              icon: const Icon(Icons.schedule_rounded, size: 18),
+                              label: Text(
+                                'Shift Out: ${HoursCalculator.formatTimeWithPeriod(shiftEnd)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => setSheetState(() {
+                            useCustomShift = false;
+                            shiftStart = globalSettings.shiftStartMinutes;
+                            shiftEnd = globalSettings.shiftEndMinutes;
+                          }),
+                          child: const Text('Reset to Default'),
+                        ),
+                      ),
+                    ],
+                    if (previewHours != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Time preview: ${HoursCalculator.formatDecimalHours(previewHours)} hrs (${HoursCalculator.formatTimeWithPeriod(effectiveShiftStart())} – ${HoursCalculator.formatTimeWithPeriod(effectiveShiftEnd())})',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
                   ],
                   const SizedBox(height: 12),
                   TextField(
@@ -342,6 +532,17 @@ Future<void> showAttendanceEditorSheet({
                                           viewModel
                                               .settings.defaultPlannedOtMinutes)
                                       : 0,
+                              isDoubleOt: existing?.isDoubleOt ?? false,
+                              shiftStartMinutes:
+                                  status == AttendanceStatus.present &&
+                                          useCustomShift
+                                      ? shiftStart
+                                      : null,
+                              shiftEndMinutes:
+                                  status == AttendanceStatus.present &&
+                                          useCustomShift
+                                      ? shiftEnd
+                                      : null,
                               note: noteController.text.trim(),
                             ),
                           );

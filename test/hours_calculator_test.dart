@@ -199,22 +199,99 @@ void main() {
         '3.0',
       );
 
-      // Future time-in safely returns 0.0 (does not roll over +24h)
-      final futureEntry = AttendanceEntry(
+      // Overnight live shift without clamping: 10:00 PM -> 1:00 AM = 3h.
+      final overnightEntry = AttendanceEntry(
         dateKey: '2026-12-10',
-        timeInMinutes: hm(10, 0),
+        timeInMinutes: hm(22, 0),
+      );
+      final overnightNow = DateTime(2026, 12, 11, 1, 0);
+      expect(
+        HoursCalculator.computeLiveElapsedMinutes(
+          overnightEntry,
+          overnightNow,
+          exactSettings,
+        ),
+        180,
       );
       expect(
         HoursCalculator.formatDecimalHours(
           HoursCalculator.computeLiveDecimalHours(
-              futureEntry, now, exactSettings),
+              overnightEntry, overnightNow, exactSettings),
         ),
-        '0.0',
+        '3.0',
+      );
+      // With shift clamping enabled, a clock time before Time-In still yields 0.
+      expect(
+        HoursCalculator.computeLiveElapsedMinutes(
+          overnightEntry,
+          overnightNow,
+          defaultSettings,
+        ),
+        0,
       );
       expect(HoursCalculator.formatTimeWithPeriod(hm(5, 57)), '5:57 AM');
       expect(HoursCalculator.formatTimeWithPeriod(hm(12, 0)), '12:00 PM');
       expect(HoursCalculator.formatTimeWithPeriod(hm(17, 15)), '5:15 PM');
       expect(HoursCalculator.formatTimeWithPeriod(hm(0, 0)), '12:00 AM');
+    });
+
+    test('per-entry shift snapshots stay immune to global settings changes',
+        () {
+      final snapshotEntry = AttendanceEntry(
+        dateKey: '2026-12-01',
+        timeInMinutes: hm(8, 0),
+        timeOutMinutes: hm(17, 0),
+        shiftStartMinutes: hm(8, 0),
+        shiftEndMinutes: hm(17, 0),
+      );
+      const changedGlobalSettings = OjtSettings(
+        shiftStartMinutes: 540, // 9:00 AM
+        shiftEndMinutes: 1110, // 6:30 PM
+        useShiftClamping: true,
+        overtimeRule: OvertimeRule.capAtRegular,
+      );
+      expect(
+        HoursCalculator.formatDecimalHours(
+          HoursCalculator.computeDecimalHours(
+            snapshotEntry,
+            changedGlobalSettings,
+          ),
+        ),
+        '8.0',
+      );
+
+      // Without a snapshot, the changed global shift clamps the 8:00 AM Time-In
+      // to 9:00 AM and yields only 7.0 hours.
+      final legacyEntry = AttendanceEntry(
+        dateKey: '2026-12-02',
+        timeInMinutes: hm(8, 0),
+        timeOutMinutes: hm(17, 0),
+      );
+      expect(
+        HoursCalculator.formatDecimalHours(
+          HoursCalculator.computeDecimalHours(
+            legacyEntry,
+            changedGlobalSettings,
+          ),
+        ),
+        '7.0',
+      );
+
+      // Live elapsed minutes also honor the per-day shift snapshot.
+      final liveEntry = AttendanceEntry(
+        dateKey: '2026-12-03',
+        timeInMinutes: hm(8, 0),
+        shiftStartMinutes: hm(8, 0),
+        shiftEndMinutes: hm(17, 0),
+      );
+      expect(
+        HoursCalculator.computeLiveElapsedMinutes(
+          liveEntry,
+          DateTime(2026, 12, 3, 10, 0),
+          changedGlobalSettings,
+        ),
+        120,
+      );
     });
   });
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ojt_tracker/domain/models/attendance_entry.dart';
 import 'package:ojt_tracker/domain/models/holiday_entry.dart';
@@ -7,6 +9,63 @@ import 'package:ojt_tracker/domain/services/backup_service.dart';
 import 'package:ojt_tracker/domain/services/ojt_forecast_service.dart';
 
 void main() {
+  group('Model serialization compatibility', () {
+    test('AttendanceEntry.fromMap stays backward compatible with legacy maps',
+        () {
+      final legacy = AttendanceEntry.fromMap(<String, Object?>{
+        'date_key': '2026-12-07',
+        'status': 'present',
+        'time_in_minutes': 480,
+        'time_out_minutes': 1020,
+        'manual_hours_override': null,
+        'planned_ot_minutes': 60,
+        'is_double_ot': 1,
+        'note': 'Legacy entry',
+      });
+      expect(legacy.timeInMinutes, 480);
+      expect(legacy.timeOutMinutes, 1020);
+      expect(legacy.plannedOtMinutes, 60);
+      expect(legacy.isDoubleOt, isTrue);
+      expect(legacy.note, 'Legacy entry');
+      expect(legacy.shiftStartMinutes, isNull);
+      expect(legacy.shiftEndMinutes, isNull);
+
+      final withSnapshot = AttendanceEntry.fromMap(<String, Object?>{
+        ...legacy.toMap(),
+        'shift_start_minutes': 540,
+        'shift_end_minutes': 1080,
+      });
+      expect(withSnapshot.shiftStartMinutes, 540);
+      expect(withSnapshot.shiftEndMinutes, 1080);
+
+      final reparsed = AttendanceEntry.fromMap(withSnapshot.toMap());
+      expect(reparsed.shiftStartMinutes, 540);
+      expect(reparsed.shiftEndMinutes, 1080);
+    });
+
+    test('OjtSettings.removeExtraPdfRows defaults false and round-trips JSON',
+        () {
+      const defaults = OjtSettings();
+      expect(defaults.removeExtraPdfRows, isFalse);
+      expect(
+        OjtSettings.fromJson(defaults.toJson()).removeExtraPdfRows,
+        isFalse,
+      );
+
+      final enabled = defaults.copyWith(removeExtraPdfRows: true);
+      expect(OjtSettings.fromJson(enabled.toJson()).removeExtraPdfRows, isTrue);
+
+      // Legacy JSON payloads without the new key default to false.
+      final decoded =
+          jsonDecode(defaults.toJson()) as Map<String, dynamic>;
+      decoded.remove('removeExtraPdfRows');
+      expect(
+        OjtSettings.fromJson(jsonEncode(decoded)).removeExtraPdfRows,
+        isFalse,
+      );
+    });
+  });
+
   group('BackupService', () {
     test('round-trips full OJT settings, attendance, progress, and holidays',
         () {
@@ -306,6 +365,66 @@ void main() {
         now: DateTime(2026, 12, 8),
       );
       expect(unachievable.status, OjtForecastStatus.unachievable);
+    });
+
+    test('keeps logged present entries on PH holidays in the future loop', () {
+      const settings = OjtSettings(
+        ojtStartDate: '2026-12-07',
+        requiredTotalHours: 24.0,
+        workDays: <int>[1, 2, 3, 4, 5],
+        includeUnloggedHolidays: false,
+      );
+      // Dec 8 is a PH holiday, but it has a logged Present manual override.
+      final result = OjtForecastService.calculate(
+        settings: settings,
+        attendanceMap: const <String, AttendanceEntry>{
+          '2026-12-08': AttendanceEntry(
+            dateKey: '2026-12-08',
+            status: AttendanceStatus.present,
+            manualHoursOverride: 8.0,
+          ),
+        },
+        customHolidays: const <String, HolidayEntry>{},
+        now: DateTime(2026, 12, 7, 7, 0),
+      );
+
+      expect(result.completedHours, 8.0);
+      expect(result.estimatedFinishDate, DateTime(2026, 12, 8));
+      expect(result.workdaysNeeded, 2);
+      expect(result.holidaysSkipped, 0);
+    });
+
+    test('honors override hours and per-day shift snapshots in future loop',
+        () {
+      const settings = OjtSettings(
+        ojtStartDate: '2026-12-07',
+        requiredTotalHours: 26.0,
+        workDays: <int>[1, 2, 3, 4, 5],
+        shiftStartMinutes: 540, // Global 9:00 AM - 7:00 PM => 9h/day
+        shiftEndMinutes: 1140,
+      );
+      // Logged future entry uses a per-day 8:00 AM - 5:00 PM snapshot => 8h
+      // instead of the projected 9h global schedule.
+      final result = OjtForecastService.calculate(
+        settings: settings,
+        attendanceMap: const <String, AttendanceEntry>{
+          '2026-12-09': AttendanceEntry(
+            dateKey: '2026-12-09',
+            status: AttendanceStatus.present,
+            timeInMinutes: 480,
+            timeOutMinutes: 1020,
+            shiftStartMinutes: 480,
+            shiftEndMinutes: 1020,
+          ),
+        },
+        customHolidays: const <String, HolidayEntry>{},
+        now: DateTime(2026, 12, 7, 7, 0),
+      );
+
+      expect(result.completedHours, 8.0);
+      expect(result.remainingHours, 18.0);
+      expect(result.estimatedFinishDate, DateTime(2026, 12, 10));
+      expect(result.workdaysNeeded, 3);
     });
   });
 }

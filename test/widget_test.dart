@@ -10,7 +10,9 @@ import 'package:ojt_tracker/domain/models/weekly_progress_entry.dart';
 import 'package:ojt_tracker/domain/services/backup_service.dart';
 import 'package:ojt_tracker/domain/services/ph_holiday_calendar.dart';
 import 'package:ojt_tracker/main.dart';
+import 'package:ojt_tracker/ui/core/theme/app_theme.dart';
 import 'package:ojt_tracker/ui/core/widgets/pixel_cat_loader.dart';
+import 'package:ojt_tracker/ui/features/attendance/attendance_editor_sheet.dart';
 import 'package:ojt_tracker/ui/features/attendance/attendance_view.dart';
 import 'package:ojt_tracker/ui/features/reports/reports_view.dart';
 import 'package:ojt_tracker/ui/features/settings/settings_view.dart';
@@ -425,20 +427,23 @@ void main() {
     await vm.setTodayPlannedOt(0, dec7);
     expect(vm.attendanceMap.containsKey('2026-12-07'), isFalse);
 
-    // Verify AttendanceView updates immediately when ojtStartDate changes from Dec 1 to Dec 9
+    // Verify AttendanceView updates immediately when ojtStartDate changes
+    await vm.updateSettings(
+      vm.settings.copyWith(ojtStartDate: '2026-12-14'),
+    );
     await tester.pumpWidget(OjtTrackerApp(viewModel: vm));
     await tester.pump();
     await tester.tap(find.text('Attendance'));
     await tester.pump();
     expect(find.byType(AttendanceView), findsOneWidget);
-    expect(find.textContaining('Dec 1, 2026'), findsOneWidget);
+    expect(find.textContaining('Dec 14, 2026'), findsOneWidget);
 
     await vm.updateSettings(
-      vm.settings.copyWith(ojtStartDate: '2026-12-09'),
+      vm.settings.copyWith(ojtStartDate: '2026-12-21'),
     );
     await tester.pump();
-    expect(find.textContaining('Dec 1, 2026'), findsNothing);
-    expect(find.textContaining('Dec 9, 2026'), findsOneWidget);
+    expect(find.textContaining('Dec 14, 2026'), findsNothing);
+    expect(find.textContaining('Dec 21, 2026'), findsOneWidget);
 
     // Refresh reloads persisted changes without triggering loading splash
     await repo.saveSettings(
@@ -499,7 +504,12 @@ void main() {
     // 2. Time-In then Time-Out shows snackbar with Log Duties -> opens Progress editor + Quick Duty Chips
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 600));
     await tester.pump();
-    await vm.timeInNow(DateTime.now().subtract(const Duration(hours: 2)));
+    final now = DateTime.now();
+    final todayFloor = DateTime(now.year, now.month, now.day, 0, 1);
+    final testTimeIn = now.difference(todayFloor).inMinutes >= 120
+        ? now.subtract(const Duration(hours: 2))
+        : todayFloor;
+    await vm.timeInNow(testTimeIn);
     await tester.pump();
 
     final timeOutFinder = find.text('Time Out');
@@ -694,5 +704,74 @@ void main() {
       savedEntry!.timeOutMinutes!,
       greaterThanOrEqualTo(farShiftEnd + 120),
     );
+  });
+
+  testWidgets(
+      'AttendanceEditorSheet preserves isDoubleOt and saves custom per-day shift overrides',
+      (WidgetTester tester) async {
+    final repo = _InMemoryOjtRepository();
+    final vm = OjtViewModel(
+      repository: repo,
+      notificationService: NotificationService.disabled(),
+    );
+    await vm.initialize();
+
+    final date = DateTime(2026, 12, 9);
+    const dateKey = '2026-12-09';
+    await vm.saveAttendance(
+      const AttendanceEntry(
+        dateKey: dateKey,
+        status: AttendanceStatus.present,
+        timeInMinutes: 540,
+        timeOutMinutes: 1080,
+        plannedOtMinutes: 120,
+        isDoubleOt: true,
+        shiftStartMinutes: 540,
+        shiftEndMinutes: 1080,
+        note: 'Custom day',
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.fromPreset(AppThemePreset.sageCream),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showAttendanceEditorSheet(
+                context: context,
+                viewModel: vm,
+                date: date,
+              ),
+              child: const Text('Open Editor'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Editor'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('DAY SHIFT SCHEDULE'), findsOneWidget);
+    expect(find.textContaining('Shift In: 9:00 AM'), findsOneWidget);
+    expect(find.textContaining('Shift Out: 6:00 PM'), findsOneWidget);
+
+    final saveButton = find.widgetWithText(FilledButton, 'Save');
+    await tester.ensureVisible(saveButton);
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+
+    final saved = vm.attendanceMap[dateKey];
+    expect(saved, isNotNull);
+    expect(saved!.status, AttendanceStatus.present);
+    expect(saved.isDoubleOt, isTrue);
+    expect(saved.plannedOtMinutes, 120);
+    expect(saved.shiftStartMinutes, 540);
+    expect(saved.shiftEndMinutes, 1080);
+    expect(saved.timeInMinutes, 540);
+    expect(saved.timeOutMinutes, 1080);
+    expect(saved.note, 'Custom day');
   });
 }

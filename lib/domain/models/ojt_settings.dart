@@ -182,6 +182,7 @@ class OjtSettings {
     this.useOfficialHeaderBanner = true,
     this.includeUnloggedHolidays = false,
     this.exportLoggedDaysOnly = true,
+    this.removeExtraPdfRows = false,
     this.notificationsEnabled = false,
     this.notificationMode = NotificationMode.withPreReminders,
     this.preReminderMinutes = 15,
@@ -240,6 +241,7 @@ class OjtSettings {
   final bool useOfficialHeaderBanner;
   final bool includeUnloggedHolidays;
   final bool exportLoggedDaysOnly;
+  final bool removeExtraPdfRows;
 
   final bool notificationsEnabled;
   final NotificationMode notificationMode;
@@ -311,6 +313,7 @@ class OjtSettings {
     bool? useOfficialHeaderBanner,
     bool? includeUnloggedHolidays,
     bool? exportLoggedDaysOnly,
+    bool? removeExtraPdfRows,
     bool? notificationsEnabled,
     NotificationMode? notificationMode,
     int? preReminderMinutes,
@@ -359,6 +362,7 @@ class OjtSettings {
       includeUnloggedHolidays:
           includeUnloggedHolidays ?? this.includeUnloggedHolidays,
       exportLoggedDaysOnly: exportLoggedDaysOnly ?? this.exportLoggedDaysOnly,
+      removeExtraPdfRows: removeExtraPdfRows ?? this.removeExtraPdfRows,
       notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
       notificationMode: notificationMode ?? this.notificationMode,
       preReminderMinutes: preReminderMinutes ?? this.preReminderMinutes,
@@ -406,6 +410,7 @@ class OjtSettings {
       'useOfficialHeaderBanner': useOfficialHeaderBanner,
       'includeUnloggedHolidays': includeUnloggedHolidays,
       'exportLoggedDaysOnly': exportLoggedDaysOnly,
+      'removeExtraPdfRows': removeExtraPdfRows,
       'notificationsEnabled': notificationsEnabled,
       'notificationMode': notificationMode.name,
       'preReminderMinutes': preReminderMinutes,
@@ -477,6 +482,7 @@ class OjtSettings {
           (map['includeUnloggedHolidays'] as bool?) ?? false,
       exportLoggedDaysOnly:
           (map['exportLoggedDaysOnly'] as bool?) ?? true,
+      removeExtraPdfRows: (map['removeExtraPdfRows'] as bool?) ?? false,
       notificationsEnabled: (map['notificationsEnabled'] as bool?) ?? false,
       notificationMode:
           NotificationMode.fromStorage(map['notificationMode'] as String?),

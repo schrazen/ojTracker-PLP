@@ -84,6 +84,13 @@ class _ProgressViewState extends State<ProgressView> {
     if (picked != null && context.mounted) {
       final key = PhHolidayCalendar.toDateKey(picked);
       await _openEditor(context, picked, widget.viewModel.progressMap[key]);
+      if (mounted) {
+        final targetWeek = widget.viewModel.currentWeekNumber(picked);
+        final maxWeeks = widget.viewModel.maxSelectableWeek;
+        setState(() {
+          _selectedWeek = targetWeek.clamp(1, maxWeeks);
+        });
+      }
     }
   }
 

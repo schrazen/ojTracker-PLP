@@ -11,6 +11,7 @@ import '../../../domain/services/hours_calculator.dart';
 import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/minimal_components.dart';
+import '../../core/widgets/release_notes_view.dart';
 import '../../view_models/ojt_view_model.dart';
 
 /// Dedicated Settings tab for theme selection, notifications, calculation rules,
@@ -1565,15 +1566,7 @@ class _SettingsViewState extends State<SettingsView> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(
-                notes,
-                style: TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 12,
-                  height: 1.45,
-                  color: p.textSecondary,
-                ),
-              ),
+              ReleaseNotesView(markdown: notes),
             ],
           ),
         ),

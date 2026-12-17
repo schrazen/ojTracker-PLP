@@ -8,6 +8,7 @@ import 'package:ojt_tracker/domain/models/attendance_entry.dart';
 import 'package:ojt_tracker/domain/models/ojt_settings.dart';
 import 'package:ojt_tracker/domain/models/weekly_progress_entry.dart';
 import 'package:ojt_tracker/domain/services/week_organizer.dart';
+import 'package:ojt_tracker/ui/core/widgets/release_notes_view.dart';
 
 void main() {
   group('UpdateCheckService', () {
@@ -79,6 +80,88 @@ void main() {
         () => UpdateCheckService.parseGithubReleaseJson('{"name": "empty"}'),
         throwsA(isA<UpdateCheckException>()),
       );
+    });
+
+    test('fallbackAppVersion stays synced with pubspec version', () {
+      expect(UpdateCheckService.fallbackAppVersion, '1.3.0');
+    });
+
+    test('parseReleaseNotes strips raw GitHub Markdown and HTML comments', () {
+      const markdown = '''
+<!-- hidden release metadata -->
+## What's New
+
+**Bold note** with *italic* and `code` and [docs](https://example.com/docs).
+
+- Fixed **hours** in `calculator`
+- Added Windows support
+1. First step
+2. Second step
+
+---
+''';
+      final blocks = parseReleaseNotes(markdown);
+
+      expect(blocks, isNotEmpty);
+      expect(blocks.first.type, ReleaseNoteBlockType.heading);
+      expect(blocks.first.level, 2);
+      expect(blocks.first.text, "What's New");
+      expect(
+        blocks.any((b) => b.text.contains('hidden release metadata')),
+        isFalse,
+      );
+
+      final paragraph = blocks[1];
+      expect(paragraph.type, ReleaseNoteBlockType.paragraph);
+      expect(
+        paragraph.text,
+        'Bold note with italic and code and docs.',
+      );
+      expect(
+        paragraph.inlines.any((i) => i.text == 'Bold note' && i.bold),
+        isTrue,
+      );
+      expect(
+        paragraph.inlines.any((i) => i.text == 'italic' && i.italic),
+        isTrue,
+      );
+      expect(
+        paragraph.inlines.any((i) => i.text == 'code' && i.code),
+        isTrue,
+      );
+      expect(
+        paragraph.inlines.any((i) => i.text == 'docs' && i.link),
+        isTrue,
+      );
+      // Raw markdown syntax must not leak into rendered text.
+      expect(paragraph.text, isNot(contains('**')));
+      expect(paragraph.text, isNot(contains('`')));
+      expect(paragraph.text, isNot(contains('](')));
+
+      final bullets = blocks
+          .where((b) => b.type == ReleaseNoteBlockType.bullet)
+          .toList();
+      expect(bullets, hasLength(2));
+      expect(bullets.first.text, 'Fixed hours in calculator');
+      expect(
+        bullets.first.inlines.any((i) => i.text == 'hours' && i.bold),
+        isTrue,
+      );
+      expect(
+        bullets.first.inlines.any((i) => i.text == 'calculator' && i.code),
+        isTrue,
+      );
+      expect(bullets.last.text, 'Added Windows support');
+
+      final numbered = blocks
+          .where((b) => b.type == ReleaseNoteBlockType.numbered)
+          .toList();
+      expect(numbered.map((b) => b.number).toList(), <int>[1, 2]);
+      expect(
+        numbered.map((b) => b.text).toList(),
+        <String>['First step', 'Second step'],
+      );
+      expect(blocks.last.type, ReleaseNoteBlockType.rule);
     });
   });
 

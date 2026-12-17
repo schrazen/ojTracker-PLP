@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ojt_tracker/domain/models/attendance_entry.dart';
 import 'package:ojt_tracker/domain/models/holiday_entry.dart';
 import 'package:ojt_tracker/domain/models/ojt_settings.dart';
 import 'package:ojt_tracker/domain/services/hours_calculator.dart';
@@ -176,6 +177,92 @@ void main() {
         ),
         18 * 60 + 4,
       );
+    });
+
+    test('2x OT late clock-out keeps actual time without adding a bonus', () {
+      // +2h OT target end = 7:00 PM (1140). Leaving late at 7:05 PM should log
+      // the actual 7:05 PM instead of double-crediting to 8:05 PM.
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 19 * 60 + 5,
+          settings: defaultSettings,
+          plannedOtMinutes: 120,
+          isDoubleOt: true,
+        ),
+        19 * 60 + 5,
+      );
+
+      // Exactly at the target end, keep the real clock-out time as-is.
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 19 * 60,
+          settings: defaultSettings,
+          plannedOtMinutes: 120,
+          isDoubleOt: true,
+        ),
+        19 * 60,
+      );
+
+      // Leaving before the credited target still applies the 2x OT bonus:
+      // 6:03 PM (1083) + 60m bonus = 7:03 PM (1143).
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 18 * 60 + 3,
+          settings: defaultSettings,
+          plannedOtMinutes: 120,
+          isDoubleOt: true,
+        ),
+        19 * 60 + 3,
+      );
+
+      // No overtime: late clock-out returns the actual time.
+      expect(
+        HoursCalculator.computeCreditedTimeOutMinutes(
+          nowMinutes: 17 * 60 + 30,
+          settings: defaultSettings,
+          plannedOtMinutes: 0,
+        ),
+        17 * 60 + 30,
+      );
+    });
+
+    test('TimeGuard prefers per-day shift snapshots and respects clamping flag',
+        () {
+      final entry = const AttendanceEntry(
+        dateKey: '2026-12-09',
+        timeInMinutes: 600,
+        shiftStartMinutes: 600, // 10:00 AM
+        shiftEndMinutes: 1080, // 6:00 PM
+      );
+
+      // 8:00 AM is on time for default 8:00 AM, but 2h early for snapshot 10:00.
+      final timeIn = TimeGuardService.evaluateTimeIn(
+        now: DateTime(2026, 12, 9, 8, 0),
+        settings: defaultSettings,
+        holiday: null,
+        entry: entry,
+      );
+      expect(timeIn.severity, TimeGuardSeverity.confirm);
+      expect(timeIn.title, 'Unusual Time-In Confirmation');
+
+      // 5:35 PM is after default 5:00 PM target, but early for snapshot 6:00 PM.
+      final timeOut = TimeGuardService.evaluateTimeOut(
+        now: DateTime(2026, 12, 9, 17, 35),
+        settings: defaultSettings,
+        plannedOtMinutes: 0,
+        entry: entry,
+      );
+      expect(timeOut.severity, TimeGuardSeverity.confirm);
+      expect(timeOut.isEarlyTimeOut, isTrue);
+
+      // Early Time-In notice omits shift-clamping text when clamping is off.
+      final noClampEarly = TimeGuardService.evaluateTimeIn(
+        now: DateTime(2026, 12, 9, 7, 10),
+        settings: defaultSettings.copyWith(useShiftClamping: false),
+        holiday: null,
+      );
+      expect(noClampEarly.severity, TimeGuardSeverity.notice);
+      expect(noClampEarly.message, isNot(contains('Under shift clamping')));
     });
   });
 
