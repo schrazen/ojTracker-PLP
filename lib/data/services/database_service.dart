@@ -2,6 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../domain/models/attendance_entry.dart';
+import '../../domain/models/export_document.dart';
 import '../../domain/models/holiday_entry.dart';
 import '../../domain/models/weekly_progress_entry.dart';
 
@@ -9,11 +10,22 @@ import '../../domain/models/weekly_progress_entry.dart';
 /// custom holiday persistence.
 class DatabaseService {
   static const _dbName = 'ojt_tracker.db';
-  static const _dbVersion = 4;
+  static const int dbVersion = 5;
 
   static const _attendanceTable = 'attendance_entries';
   static const _progressTable = 'weekly_progress_entries';
   static const _holidaysTable = 'custom_holidays';
+  static const String exportDraftsTable = 'export_drafts';
+
+  static const String createExportDraftsTableSql = '''
+          CREATE TABLE $exportDraftsTable (
+            draft_key TEXT PRIMARY KEY,
+            report_type TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            payload_json TEXT NOT NULL
+          )
+        ''';
 
   Database? _db;
 
@@ -23,7 +35,7 @@ class DatabaseService {
     final fullPath = p.join(dbPath, _dbName);
     _db = await openDatabase(
       fullPath,
-      version: _dbVersion,
+      version: dbVersion,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE $_attendanceTable (
@@ -56,6 +68,8 @@ class DatabaseService {
             is_special INTEGER NOT NULL DEFAULT 0
           )
         ''');
+
+        await db.execute(createExportDraftsTableSql);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -75,6 +89,9 @@ class DatabaseService {
           await db.execute(
             'ALTER TABLE $_attendanceTable ADD COLUMN shift_end_minutes INTEGER',
           );
+        }
+        if (oldVersion < 5) {
+          await db.execute(createExportDraftsTableSql);
         }
       },
     );
@@ -172,18 +189,54 @@ class DatabaseService {
     );
   }
 
+  Future<Map<String, SavedExportDraft>> loadAllExportDrafts() async {
+    final db = await database;
+    final rows = await db.query(exportDraftsTable);
+    final result = <String, SavedExportDraft>{};
+    for (final row in rows) {
+      final draft = SavedExportDraft.fromMap(row);
+      result[draft.draftKey] = draft;
+    }
+    return result;
+  }
+
+  Future<void> upsertExportDraft(SavedExportDraft draft) async {
+    final db = await database;
+    await db.insert(
+      exportDraftsTable,
+      draft.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteExportDraft(String draftKey) async {
+    final db = await database;
+    await db.delete(
+      exportDraftsTable,
+      where: 'draft_key = ?',
+      whereArgs: <Object?>[draftKey],
+    );
+  }
+
+  Future<void> clearAllExportDrafts() async {
+    final db = await database;
+    await db.delete(exportDraftsTable);
+  }
+
   /// Atomically replaces all attendance, progress, and custom holiday rows in
   /// SQLite during a backup restore.
   Future<void> replaceAllData({
     required List<AttendanceEntry> attendance,
     required List<WeeklyProgressEntry> progress,
     required List<HolidayEntry> customHolidays,
+    List<SavedExportDraft> exportDrafts = const <SavedExportDraft>[],
   }) async {
     final db = await database;
     await db.transaction((txn) async {
       await txn.delete(_attendanceTable);
       await txn.delete(_progressTable);
       await txn.delete(_holidaysTable);
+      await txn.delete(exportDraftsTable);
 
       for (final entry in attendance) {
         await txn.insert(
@@ -204,6 +257,13 @@ class DatabaseService {
         await txn.insert(
           _holidaysTable,
           entry.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final draft in exportDrafts) {
+        await txn.insert(
+          exportDraftsTable,
+          draft.toMap(),
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }

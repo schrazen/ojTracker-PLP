@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'export_document.dart';
+
 /// How time worked past official shift end is counted.
 enum OvertimeRule {
   wholeHourOnly,
@@ -51,7 +53,8 @@ enum HoursRoundingMode {
 enum PdfPagePreset {
   folio,
   legal,
-  letter;
+  letter,
+  a4;
 
   String get label {
     switch (this) {
@@ -61,6 +64,8 @@ enum PdfPagePreset {
         return 'Legal (8.5" × 14")';
       case PdfPagePreset.letter:
         return 'Letter (8.5" × 11")';
+      case PdfPagePreset.a4:
+        return 'A4 (210 × 297 mm)';
     }
   }
 
@@ -193,6 +198,7 @@ class OjtSettings {
     this.enableTimeGuardWarnings = true,
     this.savedDutySnippets = const <String>[],
     this.themePreset = AppThemePreset.sageCream,
+    this.exportTemplate,
   });
 
   final String institutionName;
@@ -253,6 +259,7 @@ class OjtSettings {
   final bool enableTimeGuardWarnings;
   final List<String> savedDutySnippets;
   final AppThemePreset themePreset;
+  final ExportTemplate? exportTemplate;
 
   String get fullNameDisplay {
     final parts = <String>[familyName, givenName, middleName]
@@ -324,6 +331,8 @@ class OjtSettings {
     bool? enableTimeGuardWarnings,
     List<String>? savedDutySnippets,
     AppThemePreset? themePreset,
+    ExportTemplate? exportTemplate,
+    bool clearExportTemplate = false,
   }) {
     return OjtSettings(
       institutionName: institutionName ?? this.institutionName,
@@ -375,6 +384,9 @@ class OjtSettings {
           enableTimeGuardWarnings ?? this.enableTimeGuardWarnings,
       savedDutySnippets: savedDutySnippets ?? this.savedDutySnippets,
       themePreset: themePreset ?? this.themePreset,
+      exportTemplate: clearExportTemplate
+          ? null
+          : (exportTemplate ?? this.exportTemplate),
     );
   }
 
@@ -421,6 +433,7 @@ class OjtSettings {
       'enableTimeGuardWarnings': enableTimeGuardWarnings,
       'savedDutySnippets': savedDutySnippets,
       'themePreset': themePreset.name,
+      'exportTemplate': exportTemplate?.toMap(),
     };
   }
 
@@ -496,7 +509,17 @@ class OjtSettings {
           (map['enableTimeGuardWarnings'] as bool?) ?? true,
       savedDutySnippets: parsedSnippets,
       themePreset: AppThemePreset.fromStorage(map['themePreset'] as String?),
+      exportTemplate: _parseExportTemplate(map['exportTemplate']),
     );
+  }
+
+  static ExportTemplate? _parseExportTemplate(Object? raw) {
+    if (raw is! Map) return null;
+    final map = <String, Object?>{};
+    raw.forEach((key, value) {
+      map[key.toString()] = value;
+    });
+    return ExportTemplate.fromMap(map);
   }
 
   String toJson() => jsonEncode(toMap());

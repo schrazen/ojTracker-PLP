@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:ojt_tracker/data/repositories/ojt_repository.dart';
 import 'package:ojt_tracker/data/services/notification_service.dart';
 import 'package:ojt_tracker/domain/models/attendance_entry.dart';
+import 'package:ojt_tracker/domain/models/export_document.dart';
 import 'package:ojt_tracker/domain/models/holiday_entry.dart';
 import 'package:ojt_tracker/domain/models/ojt_settings.dart';
 import 'package:ojt_tracker/domain/models/weekly_progress_entry.dart';
 import 'package:ojt_tracker/domain/services/backup_service.dart';
 import 'package:ojt_tracker/domain/services/ph_holiday_calendar.dart';
+import 'package:ojt_tracker/domain/services/week_organizer.dart';
 import 'package:ojt_tracker/main.dart';
 import 'package:ojt_tracker/ui/core/theme/app_theme.dart';
 import 'package:ojt_tracker/ui/core/widgets/pixel_cat_loader.dart';
 import 'package:ojt_tracker/ui/features/attendance/attendance_editor_sheet.dart';
 import 'package:ojt_tracker/ui/features/attendance/attendance_view.dart';
+import 'package:ojt_tracker/ui/features/reports/export_editor_screen.dart';
 import 'package:ojt_tracker/ui/features/reports/reports_view.dart';
+import 'package:ojt_tracker/ui/features/reports/text_summary_editor_sheet.dart';
 import 'package:ojt_tracker/ui/features/settings/settings_view.dart';
 import 'package:ojt_tracker/ui/view_models/ojt_view_model.dart';
 
@@ -24,6 +29,8 @@ class _InMemoryOjtRepository extends OjtRepository {
   final Map<String, WeeklyProgressEntry> _progress =
       <String, WeeklyProgressEntry>{};
   final Map<String, HolidayEntry> _holidays = <String, HolidayEntry>{};
+  final Map<String, SavedExportDraft> _exportDrafts =
+      <String, SavedExportDraft>{};
 
   @override
   Future<OjtSettings> loadSettings() async => _settings;
@@ -76,11 +83,26 @@ class _InMemoryOjtRepository extends OjtRepository {
   }
 
   @override
+  Future<Map<String, SavedExportDraft>> loadAllExportDrafts() async =>
+      Map<String, SavedExportDraft>.from(_exportDrafts);
+
+  @override
+  Future<void> saveExportDraft(SavedExportDraft draft) async {
+    _exportDrafts[draft.draftKey] = draft;
+  }
+
+  @override
+  Future<void> deleteExportDraft(String draftKey) async {
+    _exportDrafts.remove(draftKey);
+  }
+
+  @override
   Future<void> restoreAllData({
     required OjtSettings settings,
     required List<AttendanceEntry> attendance,
     required List<WeeklyProgressEntry> progress,
     required List<HolidayEntry> customHolidays,
+    List<SavedExportDraft> exportDrafts = const <SavedExportDraft>[],
   }) async {
     _settings = settings;
     _attendance
@@ -92,6 +114,9 @@ class _InMemoryOjtRepository extends OjtRepository {
     _holidays
       ..clear()
       ..addEntries(customHolidays.map((e) => MapEntry(e.dateKey, e)));
+    _exportDrafts
+      ..clear()
+      ..addEntries(exportDrafts.map((e) => MapEntry(e.draftKey, e)));
   }
 }
 
@@ -115,8 +140,16 @@ void main() {
     expect(find.text('Settings'), findsOneWidget);
 
     expect(find.text('Time In'), findsOneWidget);
-    expect(find.text('Time Out'), findsOneWidget);
-    expect(find.text('Adjust Times or Day Status'), findsOneWidget);
+
+    // On a holiday the banner pushes these below the visible area.
+    for (final text in <String>['Time Out', 'Adjust Times or Day Status']) {
+      await tester.scrollUntilVisible(
+        find.text(text),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text(text), findsOneWidget);
+    }
 
     await tester.scrollUntilVisible(
       find.text("TODAY'S HOURS"),
@@ -427,44 +460,60 @@ void main() {
     await vm.setTodayPlannedOt(0, dec7);
     expect(vm.attendanceMap.containsKey('2026-12-07'), isFalse);
 
-    // Verify AttendanceView updates immediately when ojtStartDate changes
+    // Verify AttendanceView updates immediately when ojtStartDate changes.
+    // AttendanceView opens on the weeks around today, so these dates are relative
+    // to today. Unlogged holidays stay listed so any of them can be a holiday.
+    final thisMonday = WeekOrganizer.startOfWeekMonday(DateTime.now());
+    DateTime fromMonday(int days) =>
+        DateTime(thisMonday.year, thisMonday.month, thisMonday.day + days);
+    String label(DateTime date) => DateFormat('MMM d, yyyy').format(date);
+    final lastMonday = fromMonday(-7);
+    final lastWednesday = fromMonday(-5);
+    final lastThursday = fromMonday(-4);
+    final lastThursdayKey = PhHolidayCalendar.toDateKey(lastThursday);
+
     await vm.updateSettings(
-      vm.settings.copyWith(ojtStartDate: '2026-12-14'),
+      vm.settings.copyWith(
+        ojtStartDate: PhHolidayCalendar.toDateKey(lastMonday),
+        includeUnloggedHolidays: true,
+      ),
     );
     await tester.pumpWidget(OjtTrackerApp(viewModel: vm));
     await tester.pump();
     await tester.tap(find.text('Attendance'));
     await tester.pump();
     expect(find.byType(AttendanceView), findsOneWidget);
-    expect(find.textContaining('Dec 14, 2026'), findsOneWidget);
+    expect(find.textContaining(label(lastMonday)), findsOneWidget);
 
     await vm.updateSettings(
-      vm.settings.copyWith(ojtStartDate: '2026-12-21'),
+      vm.settings.copyWith(
+        ojtStartDate: PhHolidayCalendar.toDateKey(thisMonday),
+      ),
     );
     await tester.pump();
-    expect(find.textContaining('Dec 14, 2026'), findsNothing);
-    expect(find.textContaining('Dec 21, 2026'), findsOneWidget);
+    expect(find.textContaining(label(lastMonday)), findsNothing);
+    expect(find.textContaining(label(thisMonday)), findsOneWidget);
 
     // Refresh reloads persisted changes without triggering loading splash
     await repo.saveSettings(
-      vm.settings.copyWith(ojtStartDate: '2026-12-10'),
+      vm.settings.copyWith(ojtStartDate: lastThursdayKey),
     );
     await vm.refresh();
     await tester.pump();
     expect(vm.isLoading, isFalse);
-    expect(find.textContaining('Dec 9, 2026'), findsNothing);
-    expect(find.textContaining('Dec 10, 2026'), findsOneWidget);
+    expect(find.textContaining(label(lastWednesday)), findsNothing);
+    expect(find.textContaining(label(lastThursday)), findsOneWidget);
 
-    // Removing a specific non-holiday day deletes its log and hides it from Attendance
-    await vm.removeDayFromSchedule('2026-12-10');
+    // Removing a specific day deletes its log and hides it from Attendance
+    await vm.removeDayFromSchedule(lastThursdayKey);
     await tester.pump();
-    expect(vm.settings.excludedDates, contains('2026-12-10'));
-    expect(find.textContaining('Dec 10, 2026'), findsNothing);
+    expect(vm.settings.excludedDates, contains(lastThursdayKey));
+    expect(find.textContaining(label(lastThursday)), findsNothing);
 
     // Restoring the date brings it back cleanly
-    await vm.removeExcludedDate('2026-12-10');
+    await vm.removeExcludedDate(lastThursdayKey);
     await tester.pump();
-    expect(find.textContaining('Dec 10, 2026'), findsOneWidget);
+    expect(find.textContaining(label(lastThursday)), findsOneWidget);
   });
 
   testWidgets('Goal forecast sheet, duty chips, and Paste Backup restore work end-to-end',
@@ -516,16 +565,13 @@ void main() {
     await tester.tap(timeOutFinder);
     await tester.pumpAndSettle();
 
-    // Dismiss Time Guard dialog if prompted (depending on local clock vs default 8am-5pm)
-    if (find.text('Time Out').evaluate().length > 1 ||
-        find.textContaining('Early').evaluate().isNotEmpty ||
-        find.text('Continue').evaluate().isNotEmpty ||
-        find.text('Confirm').evaluate().isNotEmpty) {
-      final buttons = find.byType(FilledButton);
-      if (buttons.evaluate().isNotEmpty) {
-        await tester.tap(buttons.last);
-        await tester.pumpAndSettle();
-      }
+    // Accept the Time Guard dialog if prompted (depends on local clock vs default 8am-5pm)
+    final guardDialog = find.byType(AlertDialog);
+    if (guardDialog.evaluate().isNotEmpty) {
+      await tester.tap(
+        find.descendant(of: guardDialog, matching: find.byType(FilledButton)).last,
+      );
+      await tester.pumpAndSettle();
     }
 
     expect(find.text('Log Duties'), findsOneWidget);
@@ -700,9 +746,10 @@ void main() {
     final todayKey = PhHolidayCalendar.toDateKey(now);
     final savedEntry = vm.attendanceMap[todayKey];
     expect(savedEntry?.timeOutMinutes, isNotNull);
+    // Logged times stop at 11:59 PM (1439), so an evening run cannot go past it.
     expect(
       savedEntry!.timeOutMinutes!,
-      greaterThanOrEqualTo(farShiftEnd + 120),
+      greaterThanOrEqualTo((farShiftEnd + 120).clamp(0, 1439)),
     );
   });
 
@@ -773,5 +820,72 @@ void main() {
     expect(saved.timeInMinutes, 540);
     expect(saved.timeOutMinutes, 1080);
     expect(saved.note, 'Custom day');
+  });
+
+  testWidgets(
+      'Reports tab exposes Customize, Word (.docx), Edit Summary and saves detached drafts',
+      (WidgetTester tester) async {
+    final repo = _InMemoryOjtRepository();
+    final vm = OjtViewModel(
+      repository: repo,
+      notificationService: NotificationService.disabled(),
+    );
+    await vm.initialize();
+    await vm.saveAttendance(
+      const AttendanceEntry(
+        dateKey: '2026-12-01',
+        timeInMinutes: 480,
+        timeOutMinutes: 1020,
+      ),
+    );
+    final initialHours = vm.totalRenderedHours;
+    expect(initialHours, 8.0);
+
+    await tester.pumpWidget(OjtTrackerApp(viewModel: vm));
+    await tester.pump();
+    await tester.tap(find.text('Reports'));
+    await tester.pump();
+
+    final reportsScroll = find
+        .descendant(
+          of: find.byType(ReportsView),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+
+    await tester.scrollUntilVisible(
+      find.text('Customize').first,
+      200,
+      scrollable: reportsScroll,
+    );
+    await tester.pump();
+    expect(find.text('Customize'), findsWidgets);
+    expect(find.text('Word (.docx)'), findsWidgets);
+
+    await tester.tap(find.text('Customize').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ExportEditorScreen), findsOneWidget);
+    expect(find.text('Customize Export'), findsOneWidget);
+
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Saved Draft'), findsWidgets);
+    expect(vm.totalRenderedHours, initialHours);
+
+    await tester.scrollUntilVisible(
+      find.text('Edit Summary'),
+      250,
+      scrollable: reportsScroll,
+    );
+    await tester.pump();
+    expect(find.text('Edit Summary'), findsOneWidget);
+    await tester.tap(find.text('Edit Summary'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextSummaryEditorSheet), findsOneWidget);
   });
 }

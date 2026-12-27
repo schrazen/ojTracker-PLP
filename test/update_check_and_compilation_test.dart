@@ -83,7 +83,7 @@ void main() {
     });
 
     test('fallbackAppVersion stays synced with pubspec version', () {
-      expect(UpdateCheckService.fallbackAppVersion, '1.3.0');
+      expect(UpdateCheckService.fallbackAppVersion, '1.4.0');
     });
 
     test('parseReleaseNotes strips raw GitHub Markdown and HTML comments', () {

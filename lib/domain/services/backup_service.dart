@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../models/attendance_entry.dart';
+import '../models/export_document.dart';
 import '../models/holiday_entry.dart';
 import '../models/ojt_settings.dart';
 import '../models/weekly_progress_entry.dart';
@@ -17,6 +18,7 @@ class OjtBackupBundle {
     required this.attendance,
     required this.weeklyProgress,
     required this.customHolidays,
+    this.exportDrafts = const <SavedExportDraft>[],
   });
 
   final int schemaVersion;
@@ -25,6 +27,7 @@ class OjtBackupBundle {
   final List<AttendanceEntry> attendance;
   final List<WeeklyProgressEntry> weeklyProgress;
   final List<HolidayEntry> customHolidays;
+  final List<SavedExportDraft> exportDrafts;
 
   int get attendanceCount => attendance.length;
   int get progressCount => weeklyProgress.length;
@@ -58,6 +61,7 @@ class BackupService {
     required Map<String, AttendanceEntry> attendanceMap,
     required Map<String, WeeklyProgressEntry> progressMap,
     required Map<String, HolidayEntry> customHolidays,
+    List<SavedExportDraft> exportDrafts = const <SavedExportDraft>[],
     DateTime? exportedAt,
   }) {
     final sortedAttendance = attendanceMap.values.toList()
@@ -67,6 +71,8 @@ class BackupService {
           ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
     final sortedHolidays = customHolidays.values.toList()
       ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
+    final sortedDrafts = exportDrafts.toList()
+      ..sort((a, b) => a.draftKey.compareTo(b.draftKey));
 
     final payload = <String, Object?>{
       'app': appIdentifier,
@@ -76,6 +82,7 @@ class BackupService {
       'attendance': sortedAttendance.map((e) => e.toMap()).toList(),
       'weeklyProgress': sortedProgress.map((e) => e.toMap()).toList(),
       'customHolidays': sortedHolidays.map((e) => e.toMap()).toList(),
+      'exportDrafts': sortedDrafts.map((e) => e.toMap()).toList(),
     };
 
     return const JsonEncoder.withIndent('  ').convert(payload);
@@ -146,6 +153,7 @@ class BackupService {
     final attendance = _parseAttendanceList(decoded['attendance']);
     final progress = _parseProgressList(decoded['weeklyProgress']);
     final holidays = _parseHolidayList(decoded['customHolidays']);
+    final exportDrafts = _parseExportDraftList(decoded['exportDrafts']);
 
     return OjtBackupBundle(
       schemaVersion: rawVersion,
@@ -154,6 +162,7 @@ class BackupService {
       attendance: attendance,
       weeklyProgress: progress,
       customHolidays: holidays,
+      exportDrafts: exportDrafts,
     );
   }
 
@@ -242,6 +251,25 @@ class BackupService {
     }
     final sorted = byDate.values.toList()
       ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
+    return sorted;
+  }
+
+  static List<SavedExportDraft> _parseExportDraftList(Object? raw) {
+    if (raw == null) return const <SavedExportDraft>[];
+    if (raw is! List) {
+      throw const FormatException('Backup exportDrafts section must be a list.');
+    }
+    final byKey = <String, SavedExportDraft>{};
+    for (final item in raw) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid export draft record in backup.');
+      }
+      final draft = SavedExportDraft.fromMap(item.cast<String, Object?>());
+      if (draft.draftKey.trim().isEmpty) continue;
+      byKey[draft.draftKey] = draft;
+    }
+    final sorted = byKey.values.toList()
+      ..sort((a, b) => a.draftKey.compareTo(b.draftKey));
     return sorted;
   }
 

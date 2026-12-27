@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,23 +7,32 @@ import 'package:intl/intl.dart';
 import '../../data/repositories/ojt_repository.dart';
 import '../../data/services/notification_service.dart';
 import '../../domain/models/attendance_entry.dart';
+import '../../domain/models/export_document.dart';
 import '../../domain/models/holiday_entry.dart';
 import '../../domain/models/ojt_settings.dart';
 import '../../domain/models/weekly_progress_entry.dart';
 import '../../domain/services/backup_service.dart';
+import '../../domain/services/export_document_builder.dart';
 import '../../domain/services/hours_calculator.dart';
 import '../../domain/services/ojt_forecast_service.dart';
 import '../../domain/services/ph_holiday_calendar.dart';
 import '../../domain/services/week_organizer.dart';
 
 /// Central MVVM ViewModel managing offline attendance logs, weekly progress,
-/// holiday lookups, customizable settings, and PDF exports.
+/// holiday lookups, customizable settings, and PDF/DOCX exports.
 class OjtViewModel extends ChangeNotifier {
   OjtViewModel({
     OjtRepository? repository,
     NotificationService? notificationService,
   })  : _repository = repository ?? OjtRepository(),
         _notificationService = notificationService ?? NotificationService();
+
+  static String attendanceDraftKey(int pairIndex) =>
+      'attendance_pair_$pairIndex';
+  static String progressDraftKey(int weekNumber) => 'progress_week_$weekNumber';
+  static const String compiledAttendanceDraftKey = 'compiled_attendance';
+  static const String compiledProgressDraftKey = 'compiled_progress';
+  static const String textSummaryDraftKey = 'text_summary';
 
   final OjtRepository _repository;
   final NotificationService _notificationService;
@@ -49,6 +59,11 @@ class OjtViewModel extends ChangeNotifier {
   Map<String, HolidayEntry> get customHolidays =>
       Map<String, HolidayEntry>.unmodifiable(_customHolidays);
 
+  Map<String, SavedExportDraft> _exportDrafts =
+      <String, SavedExportDraft>{};
+  Map<String, SavedExportDraft> get exportDrafts =>
+      Map<String, SavedExportDraft>.unmodifiable(_exportDrafts);
+
   Future<void> initialize() async {
     _isLoading = true;
     _errorMessage = null;
@@ -61,11 +76,13 @@ class OjtViewModel extends ChangeNotifier {
         _repository.loadAllAttendance(),
         _repository.loadAllProgress(),
         _repository.loadCustomHolidays(),
+        _repository.loadAllExportDrafts(),
       ]);
       _settings = results[0] as OjtSettings;
       _attendanceMap = results[1] as Map<String, AttendanceEntry>;
       _progressMap = results[2] as Map<String, WeeklyProgressEntry>;
       _customHolidays = results[3] as Map<String, HolidayEntry>;
+      _exportDrafts = results[4] as Map<String, SavedExportDraft>;
       await _backfillShiftSnapshotsV4();
       await _syncNotifications();
     } catch (e) {
@@ -86,11 +103,13 @@ class OjtViewModel extends ChangeNotifier {
         _repository.loadAllAttendance(),
         _repository.loadAllProgress(),
         _repository.loadCustomHolidays(),
+        _repository.loadAllExportDrafts(),
       ]);
       _settings = results[0] as OjtSettings;
       _attendanceMap = results[1] as Map<String, AttendanceEntry>;
       _progressMap = results[2] as Map<String, WeeklyProgressEntry>;
       _customHolidays = results[3] as Map<String, HolidayEntry>;
+      _exportDrafts = results[4] as Map<String, SavedExportDraft>;
       await _syncNotifications();
     } catch (e) {
       _errorMessage = 'Failed to refresh local OJT data: $e';
@@ -615,6 +634,240 @@ class OjtViewModel extends ChangeNotifier {
     );
   }
 
+  bool hasExportDraft(String draftKey) =>
+      _exportDrafts.containsKey(draftKey);
+
+  SavedExportDraft? getExportDraft(String draftKey) => _exportDrafts[draftKey];
+
+  ExportDocument? getExportDraftDocument(String draftKey) {
+    final draft = _exportDrafts[draftKey];
+    if (draft == null) return null;
+    try {
+      return ExportDocument.fromJson(draft.payloadJson);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveExportDraft(ExportDocument doc, {String? title}) async {
+    final existing = _exportDrafts[doc.draftKey];
+    final firstSheetTitle = doc.sheets.isNotEmpty
+        ? doc.sheets.first.documentTitle.trim()
+        : '';
+    final resolvedTitle = (title != null && title.trim().isNotEmpty)
+        ? title
+        : (existing != null && existing.title.trim().isNotEmpty)
+            ? existing.title
+            : firstSheetTitle.isNotEmpty
+                ? firstSheetTitle
+                : doc.kind.label;
+    final draft = SavedExportDraft(
+      draftKey: doc.draftKey,
+      reportType: doc.kind.name,
+      title: resolvedTitle,
+      updatedAt: DateTime.now(),
+      payloadJson: doc.toJson(),
+    );
+    await _repository.saveExportDraft(draft);
+    _exportDrafts = <String, SavedExportDraft>{
+      ..._exportDrafts,
+      draft.draftKey: draft,
+    };
+    notifyListeners();
+  }
+
+  Future<void> deleteExportDraft(String draftKey) async {
+    await _repository.deleteExportDraft(draftKey);
+    final next = Map<String, SavedExportDraft>.from(_exportDrafts);
+    next.remove(draftKey);
+    _exportDrafts = next;
+    notifyListeners();
+  }
+
+  Future<void> saveTextSummaryDraft(String text) async {
+    final draft = SavedExportDraft(
+      draftKey: textSummaryDraftKey,
+      reportType: 'textSummary',
+      title: 'OJT Progress Summary',
+      updatedAt: DateTime.now(),
+      payloadJson: jsonEncode(<String, Object?>{'text': text}),
+    );
+    await _repository.saveExportDraft(draft);
+    _exportDrafts = <String, SavedExportDraft>{
+      ..._exportDrafts,
+      draft.draftKey: draft,
+    };
+    notifyListeners();
+  }
+
+  String? getTextSummaryDraft() {
+    final draft = _exportDrafts[textSummaryDraftKey];
+    if (draft == null) return null;
+    try {
+      final decoded = jsonDecode(draft.payloadJson);
+      if (decoded is Map) {
+        final text = decoded['text'];
+        if (text is String) return text;
+      }
+    } catch (_) {
+      // Ignore malformed text summary drafts.
+    }
+    return null;
+  }
+
+  Future<void> saveExportTemplate(ExportTemplate template) async {
+    await updateSettings(_settings.copyWith(exportTemplate: template));
+  }
+
+  Future<void> resetExportTemplate() async {
+    await updateSettings(_settings.copyWith(clearExportTemplate: true));
+  }
+
+  ExportDocument buildDailyAttendanceDocument({
+    required int pairIndex,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+  }) {
+    return ExportDocumentBuilder.buildDailyAttendanceDocument(
+      settings: _settings,
+      pair: buildTwoWeekPair(pairIndex),
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+      draftKey: attendanceDraftKey(pairIndex),
+    );
+  }
+
+  ExportDocument buildWeeklyProgressDocument({
+    required int weekNumber,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+  }) {
+    return ExportDocumentBuilder.buildWeeklyProgressDocument(
+      settings: _settings,
+      week: buildWeek(weekNumber),
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+      draftKey: progressDraftKey(weekNumber),
+    );
+  }
+
+  ExportDocument buildCompiledDailyAttendanceDocument() {
+    return ExportDocumentBuilder.buildCompiledDailyAttendanceDocument(
+      settings: _settings,
+      pairs: buildCompilationAttendancePairs(),
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+      draftKey: compiledAttendanceDraftKey,
+    );
+  }
+
+  ExportDocument buildCompiledWeeklyProgressDocument() {
+    return ExportDocumentBuilder.buildCompiledWeeklyProgressDocument(
+      settings: _settings,
+      weeks: buildCompilationProgressWeeks(),
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+      draftKey: compiledProgressDraftKey,
+    );
+  }
+
+  ExportSheet buildBlankExportSheet({
+    required ExportReportKind kind,
+    String? tabLabel,
+    String? id,
+  }) {
+    return ExportDocumentBuilder.buildBlankSheet(
+      kind: kind,
+      settings: _settings,
+      tabLabel: tabLabel,
+      id: id,
+    );
+  }
+
+  Future<Uint8List> buildPdfFromDocument(
+    ExportDocument doc, {
+    bool loadAssetLogos = true,
+  }) {
+    return _repository.exportPdfFromDocument(
+      document: doc,
+      settings: _settings,
+      loadAssetLogos: loadAssetLogos,
+    );
+  }
+
+  Future<Uint8List> buildDocxFromDocument(
+    ExportDocument doc, {
+    bool loadAssetLogos = true,
+  }) {
+    return _repository.exportDocxFromDocument(
+      document: doc,
+      settings: _settings,
+      loadAssetLogos: loadAssetLogos,
+    );
+  }
+
+  Future<Uint8List> buildDailyAttendanceDocx({
+    required int pairIndex,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+    bool loadAssetLogos = true,
+  }) {
+    return _repository.exportDailyAttendanceDocx(
+      settings: _settings,
+      pair: buildTwoWeekPair(pairIndex),
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+      loadAssetLogos: loadAssetLogos,
+    );
+  }
+
+  Future<Uint8List> buildWeeklyProgressDocx({
+    required int weekNumber,
+    DateTime? periodStartOverride,
+    DateTime? periodEndOverride,
+    bool loadAssetLogos = true,
+  }) {
+    return _repository.exportWeeklyProgressDocx(
+      settings: _settings,
+      week: buildWeek(weekNumber),
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+      periodStartOverride: periodStartOverride,
+      periodEndOverride: periodEndOverride,
+      loadAssetLogos: loadAssetLogos,
+    );
+  }
+
+  Future<Uint8List> buildCompiledDailyAttendanceDocx({
+    bool loadAssetLogos = true,
+  }) {
+    return _repository.exportCompiledDailyAttendanceDocx(
+      settings: _settings,
+      pairs: buildCompilationAttendancePairs(),
+      attendanceMap: _attendanceMap,
+      customHolidays: _customHolidays,
+      loadAssetLogos: loadAssetLogos,
+    );
+  }
+
+  Future<Uint8List> buildCompiledWeeklyProgressDocx({
+    bool loadAssetLogos = true,
+  }) {
+    return _repository.exportCompiledWeeklyProgressDocx(
+      settings: _settings,
+      weeks: buildCompilationProgressWeeks(),
+      progressMap: _progressMap,
+      customHolidays: _customHolidays,
+      loadAssetLogos: loadAssetLogos,
+    );
+  }
+
   String formatTodayHours(AttendanceEntry? entry) {
     if (entry == null) return '-';
     return HoursCalculator.formatDecimalHours(computeHours(entry));
@@ -626,6 +879,7 @@ class OjtViewModel extends ChangeNotifier {
       attendanceMap: _attendanceMap,
       progressMap: _progressMap,
       customHolidays: _customHolidays,
+      exportDrafts: _exportDrafts.values.toList(),
       exportedAt: now,
     );
   }
@@ -640,6 +894,7 @@ class OjtViewModel extends ChangeNotifier {
       attendance: bundle.attendance,
       progress: bundle.weeklyProgress,
       customHolidays: bundle.customHolidays,
+      exportDrafts: bundle.exportDrafts,
     );
     _settings = bundle.settings;
     _attendanceMap = <String, AttendanceEntry>{
@@ -651,6 +906,7 @@ class OjtViewModel extends ChangeNotifier {
     _customHolidays = <String, HolidayEntry>{
       for (final e in bundle.customHolidays) e.dateKey: e,
     };
+    _exportDrafts = await _repository.loadAllExportDrafts();
     await _backfillShiftSnapshotsV4();
     notifyListeners();
     await _syncNotifications();

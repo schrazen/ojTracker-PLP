@@ -2,26 +2,21 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../domain/models/attendance_entry.dart';
+import '../../domain/models/export_document.dart';
 import '../../domain/models/holiday_entry.dart';
 import '../../domain/models/ojt_settings.dart';
 import '../../domain/models/weekly_progress_entry.dart';
-import '../../domain/services/hours_calculator.dart';
-import '../../domain/services/ph_holiday_calendar.dart';
+import '../../domain/services/export_document_builder.dart';
 import '../../domain/services/week_organizer.dart';
 
-/// Generates Folio (8.5" x 13"), Legal, or Letter PDFs matching the
-/// Pamantasan ng Lungsod ng Pasig (CCS) OJT Daily Attendance Report and
-/// OJT Weekly Progress Report forms.
+/// Generates styled PDF reports from any [ExportDocument], including the
+/// standard two-week Daily Attendance Report and Weekly Progress Report forms.
 class PdfExportService {
   const PdfExportService();
-
-  static final DateFormat _shortDateFmt = DateFormat('MMM d, yyyy');
-  static final DateFormat _longDateFmt = DateFormat('MMMM d, yyyy');
 
   /// Normalizes smart punctuation and strips glyphs outside WinAnsi/Latin-1
   /// so built-in PDF Helvetica/Times fonts never corrupt or fail on Android
@@ -61,12 +56,27 @@ class PdfExportService {
         ),
       PdfPagePreset.legal => PdfPageFormat.legal,
       PdfPagePreset.letter => PdfPageFormat.letter,
+      PdfPagePreset.a4 => PdfPageFormat.a4,
     };
     return base.copyWith(
       marginLeft: 1.0 * PdfPageFormat.inch,
       marginRight: 1.0 * PdfPageFormat.inch,
       marginTop: 0.45 * PdfPageFormat.inch,
       marginBottom: 0.45 * PdfPageFormat.inch,
+    );
+  }
+
+  /// Resolves the page format and custom margins described by [style].
+  static PdfPageFormat resolvePageFormatFromStyle(ExportStyle style) {
+    final horizontal =
+        style.horizontalMarginInches.isFinite ? style.horizontalMarginInches : 1.0;
+    final vertical =
+        style.verticalMarginInches.isFinite ? style.verticalMarginInches : 0.45;
+    return resolvePageFormat(style.pagePreset).copyWith(
+      marginLeft: horizontal * PdfPageFormat.inch,
+      marginRight: horizontal * PdfPageFormat.inch,
+      marginTop: vertical * PdfPageFormat.inch,
+      marginBottom: vertical * PdfPageFormat.inch,
     );
   }
 
@@ -133,6 +143,69 @@ class PdfExportService {
     );
   }
 
+  /// Renders any customized or auto-generated [ExportDocument] into PDF bytes.
+  Future<Uint8List> buildPdfFromDocument({
+    required ExportDocument document,
+    required OjtSettings settings,
+    Uint8List? leftLogoBytes,
+    Uint8List? rightLogoBytes,
+    Uint8List? combinedHeaderBytes,
+    bool loadAssetLogos = true,
+  }) async {
+    final assets = await _loadHeaderAssets(
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
+
+    final style = document.style;
+    final pageFormat = resolvePageFormatFromStyle(style);
+    final fonts = _PdfFonts.forFamily(style.fontFamily);
+    final pdf = pw.Document();
+    final isDaily = document.kind == ExportReportKind.dailyAttendance;
+
+    if (document.sheets.isEmpty) {
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: pageFormat,
+          build: (context) => <pw.Widget>[pw.SizedBox()],
+        ),
+      );
+      return pdf.save();
+    }
+
+    for (final sheet in document.sheets) {
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: pageFormat,
+          header: style.headerStyle == ExportHeaderStyle.none
+              ? null
+              : (context) => pw.Padding(
+                    padding: pw.EdgeInsets.only(bottom: isDaily ? 14 : 12),
+                    child: _buildSheetHeader(
+                      sheet: sheet,
+                      style: style,
+                      fonts: fonts,
+                      leftLogoBytes: assets.leftBytes,
+                      rightLogoBytes: assets.rightBytes,
+                      combinedHeaderBytes: assets.headerBannerBytes,
+                    ),
+                  ),
+          build: (context) => _buildSheetWidgets(
+            document: document,
+            sheet: sheet,
+            style: style,
+            fonts: fonts,
+          ),
+        ),
+      );
+    }
+
+    return pdf.save();
+  }
+
   /// Generates the 2-week Daily Attendance Report PDF with an explicit blank
   /// separator row between Week 1 and Week 2.
   Future<Uint8List> buildDailyAttendancePdf({
@@ -147,32 +220,22 @@ class PdfExportService {
     Uint8List? combinedHeaderBytes,
     bool loadAssetLogos = true,
   }) async {
-    final assets = await _loadHeaderAssets(
-      settings: settings,
-      leftLogoBytes: leftLogoBytes,
-      rightLogoBytes: rightLogoBytes,
-      combinedHeaderBytes: combinedHeaderBytes,
-      loadAssetLogos: loadAssetLogos,
-    );
-
-    final doc = pw.Document();
-    final pageFormat = resolvePageFormat(settings.pagePreset);
-
-    _appendDailyAttendancePage(
-      doc: doc,
-      pageFormat: pageFormat,
+    final document = ExportDocumentBuilder.buildDailyAttendanceDocument(
       settings: settings,
       pair: pair,
       attendanceMap: attendanceMap,
       customHolidays: customHolidays,
       periodStartOverride: periodStartOverride,
       periodEndOverride: periodEndOverride,
-      leftBytes: assets.leftBytes,
-      rightBytes: assets.rightBytes,
-      headerBannerBytes: assets.headerBannerBytes,
     );
-
-    return doc.save();
+    return buildPdfFromDocument(
+      document: document,
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
   }
 
   /// Compiles all provided 2-week [pairs] into a single multi-section Daily
@@ -187,305 +250,19 @@ class PdfExportService {
     Uint8List? combinedHeaderBytes,
     bool loadAssetLogos = true,
   }) async {
-    final assets = await _loadHeaderAssets(
+    final document = ExportDocumentBuilder.buildCompiledDailyAttendanceDocument(
+      settings: settings,
+      pairs: pairs,
+      attendanceMap: attendanceMap,
+      customHolidays: customHolidays,
+    );
+    return buildPdfFromDocument(
+      document: document,
       settings: settings,
       leftLogoBytes: leftLogoBytes,
       rightLogoBytes: rightLogoBytes,
       combinedHeaderBytes: combinedHeaderBytes,
       loadAssetLogos: loadAssetLogos,
-    );
-
-    final doc = pw.Document();
-    final pageFormat = resolvePageFormat(settings.pagePreset);
-    final effectivePairs = pairs.isNotEmpty
-        ? pairs
-        : <OjtTwoWeekPair>[
-            WeekOrganizer.buildTwoWeekPair(
-              1,
-              settings,
-              attendanceMap: attendanceMap,
-              customHolidays: customHolidays,
-            ),
-          ];
-
-    for (final pair in effectivePairs) {
-      _appendDailyAttendancePage(
-        doc: doc,
-        pageFormat: pageFormat,
-        settings: settings,
-        pair: pair,
-        attendanceMap: attendanceMap,
-        customHolidays: customHolidays,
-        leftBytes: assets.leftBytes,
-        rightBytes: assets.rightBytes,
-        headerBannerBytes: assets.headerBannerBytes,
-      );
-    }
-
-    return doc.save();
-  }
-
-  void _appendDailyAttendancePage({
-    required pw.Document doc,
-    required PdfPageFormat pageFormat,
-    required OjtSettings settings,
-    required OjtTwoWeekPair pair,
-    required Map<String, AttendanceEntry> attendanceMap,
-    required Map<String, HolidayEntry> customHolidays,
-    DateTime? periodStartOverride,
-    DateTime? periodEndOverride,
-    Uint8List? leftBytes,
-    Uint8List? rightBytes,
-    Uint8List? headerBannerBytes,
-  }) {
-    final rawStart = periodStartOverride ?? pair.periodStart;
-    final rawEnd = periodEndOverride ?? pair.periodEnd;
-    final periodStart = DateTime(rawStart.year, rawStart.month, rawStart.day);
-    final rawEndNorm = DateTime(rawEnd.year, rawEnd.month, rawEnd.day);
-    final periodEnd =
-        rawEndNorm.isBefore(periodStart) ? periodStart : rawEndNorm;
-
-    final hasDateOverride =
-        periodStartOverride != null || periodEndOverride != null;
-    final (List<DateTime> rawWeek1Dates, List<DateTime> rawWeek2Dates) =
-        hasDateOverride
-            ? WeekOrganizer.splitRangeIntoTwoWeekGroups(
-                start: periodStart,
-                end: periodEnd,
-                settings: settings,
-                loggedDateKeys: attendanceMap.entries
-                    .where((e) => e.value.hasLoggedActivity)
-                    .map((e) => e.key)
-                    .toSet(),
-                customHolidays: customHolidays,
-              )
-            : (pair.week1.dates, pair.week2.dates);
-
-    final week1Dates = settings.exportLoggedDaysOnly
-        ? rawWeek1Dates
-            .where((d) =>
-                attendanceMap[PhHolidayCalendar.toDateKey(d)]
-                    ?.hasLoggedActivity ==
-                true)
-            .toList(growable: false)
-        : rawWeek1Dates;
-    final week2Dates = settings.exportLoggedDaysOnly
-        ? rawWeek2Dates
-            .where((d) =>
-                attendanceMap[PhHolidayCalendar.toDateKey(d)]
-                    ?.hasLoggedActivity ==
-                true)
-            .toList(growable: false)
-        : rawWeek2Dates;
-
-    DateTime effectivePeriodStart = periodStart;
-    DateTime effectivePeriodEnd = periodEnd;
-    if (!hasDateOverride && settings.exportLoggedDaysOnly) {
-      final combined = <DateTime>[...week1Dates, ...week2Dates]
-        ..sort((a, b) => a.compareTo(b));
-      if (combined.isNotEmpty) {
-        effectivePeriodStart = combined.first;
-        effectivePeriodEnd = combined.last;
-      }
-    }
-
-    final tableRows = <pw.TableRow>[
-      _attendanceHeaderRow(),
-    ];
-
-    double totalHours = 0.0;
-
-    void appendWeekRows(List<DateTime> dates) {
-      for (final day in dates) {
-        final key = PhHolidayCalendar.toDateKey(day);
-        final entry = attendanceMap[key];
-        final dateText = _shortDateFmt.format(day);
-
-        String timeInText = '';
-        String timeOutText = '';
-        String hoursText = '';
-
-        if (entry != null) {
-          switch (entry.status) {
-            case AttendanceStatus.present:
-              timeInText = entry.timeInMinutes != null
-                  ? HoursCalculator.formatTimeWithPeriod(entry.timeInMinutes)
-                  : '';
-              timeOutText = entry.timeOutMinutes != null
-                  ? HoursCalculator.formatTimeWithPeriod(entry.timeOutMinutes)
-                  : '';
-              final hrs = HoursCalculator.computeDecimalHours(entry, settings);
-              if (hrs != null) {
-                totalHours += hrs;
-                hoursText = HoursCalculator.formatDecimalHours(hrs);
-              }
-              break;
-            case AttendanceStatus.holiday:
-              timeInText = 'Holiday';
-              timeOutText = 'Holiday';
-              hoursText = '-';
-              break;
-            case AttendanceStatus.absent:
-              timeInText = 'Absent';
-              timeOutText = 'Absent';
-              hoursText = '-';
-              break;
-            case AttendanceStatus.restDay:
-              timeInText = 'Rest Day';
-              timeOutText = 'Rest Day';
-              hoursText = '-';
-              break;
-          }
-        }
-
-        tableRows.add(
-          _attendanceDataRow(
-            dateText: dateText,
-            timeInText: timeInText,
-            timeOutText: timeOutText,
-            hoursText: hoursText,
-          ),
-        );
-      }
-    }
-
-    appendWeekRows(week1Dates);
-
-    if (week1Dates.isNotEmpty && week2Dates.isNotEmpty) {
-      // Required single blank separator row between Week 1 and Week 2.
-      tableRows.add(_attendanceBlankRow());
-    }
-
-    appendWeekRows(week2Dates);
-
-    // Pad with blank bordered rows to preserve the full-form layout proportions,
-    // unless the user opted to remove unused trailing rows. Keep a single blank
-    // row when there are no data rows at all.
-    final minDataRows = settings.pagePreset == PdfPagePreset.letter ? 16 : 20;
-    if (settings.removeExtraPdfRows) {
-      if (tableRows.length == 1) {
-        tableRows.add(_attendanceBlankRow());
-      }
-    } else {
-      while (tableRows.length - 1 < minDataRows) {
-        tableRows.add(_attendanceBlankRow());
-      }
-    }
-
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: pageFormat,
-        header: (context) => pw.Padding(
-          padding: const pw.EdgeInsets.only(bottom: 14),
-          child: _buildInstitutionHeader(
-            settings: settings,
-            leftLogoBytes: leftBytes,
-            rightLogoBytes: rightBytes,
-            combinedHeaderBytes: headerBannerBytes,
-          ),
-        ),
-        build: (context) => <pw.Widget>[
-          pw.Center(
-            child: pw.Text(
-              'ON-THE-JOB TRAINING DAILY ATTENDANCE REPORT',
-              style: pw.TextStyle(
-                font: pw.Font.helveticaBold(),
-                fontSize: 12,
-              ),
-            ),
-          ),
-          pw.SizedBox(height: 14),
-          _buildTraineeNameRow(settings),
-          pw.SizedBox(height: 6),
-          _buildSingleFieldRow(
-            label: 'Training Partner:',
-            value: sanitizePdfText(settings.trainingPartner),
-          ),
-          pw.SizedBox(height: 6),
-          _buildPeriodCoveredRow(
-            startText: _longDateFmt.format(effectivePeriodStart),
-            endText: _longDateFmt.format(effectivePeriodEnd),
-          ),
-          pw.SizedBox(height: 6),
-          _buildSingleFieldRow(
-            label: 'Department Assigned:',
-            value: sanitizePdfText(settings.departmentAssigned),
-          ),
-          pw.SizedBox(height: 6),
-          _buildWeekNumberRow(
-            label: 'Week Number:',
-            value: pair.weekNumberLabel,
-          ),
-          pw.SizedBox(height: 10),
-          pw.Table(
-            border: pw.TableBorder.all(
-              color: PdfColors.black,
-              width: 0.8,
-            ),
-            columnWidths: const <int, pw.TableColumnWidth>{
-              0: pw.FlexColumnWidth(2.1),
-              1: pw.FlexColumnWidth(1.5),
-              2: pw.FlexColumnWidth(1.5),
-              3: pw.FlexColumnWidth(1.5),
-            },
-            children: tableRows,
-          ),
-          pw.SizedBox(height: 14),
-          pw.Row(
-            crossAxisAlignment: pw.CrossAxisAlignment.end,
-            children: <pw.Widget>[
-              pw.Text(
-                'Total No. of Hours Rendered:',
-                style: pw.TextStyle(
-                  font: pw.Font.helvetica(),
-                  fontSize: 10.5,
-                ),
-              ),
-              pw.SizedBox(width: 12),
-              pw.Container(
-                width: 110,
-                padding: const pw.EdgeInsets.only(bottom: 2),
-                decoration: const pw.BoxDecoration(
-                  border: pw.Border(
-                    bottom: pw.BorderSide(color: PdfColors.black, width: 0.9),
-                  ),
-                ),
-                child: pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: <pw.Widget>[
-                    pw.SizedBox(width: 8),
-                    pw.Text(
-                      totalHours > 0
-                          ? HoursCalculator.formatDecimalHours(totalHours)
-                          : '',
-                      style: pw.TextStyle(
-                        font: pw.Font.timesBold(),
-                        fontSize: 10.5,
-                      ),
-                    ),
-                    pw.Text(
-                      'hrs.',
-                      style: pw.TextStyle(
-                        font: pw.Font.helvetica(),
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          pw.SizedBox(height: 22),
-          _buildSignatureBlock(
-            leftPrimaryLabel: sanitizePdfText(settings.supervisorName.trim()),
-            leftRoleLabel: 'Supervisor In-Charge',
-            leftSubLabel: null,
-            rightPrimaryLabel: sanitizePdfText(settings.coordinatorName.trim()),
-            rightRoleLabel: 'OJT Coordinator',
-            rightSubLabel: null,
-          ),
-        ],
-      ),
     );
   }
 
@@ -503,32 +280,22 @@ class PdfExportService {
     Uint8List? combinedHeaderBytes,
     bool loadAssetLogos = true,
   }) async {
-    final assets = await _loadHeaderAssets(
-      settings: settings,
-      leftLogoBytes: leftLogoBytes,
-      rightLogoBytes: rightLogoBytes,
-      combinedHeaderBytes: combinedHeaderBytes,
-      loadAssetLogos: loadAssetLogos,
-    );
-
-    final doc = pw.Document();
-    final pageFormat = resolvePageFormat(settings.pagePreset);
-
-    _appendWeeklyProgressPage(
-      doc: doc,
-      pageFormat: pageFormat,
+    final document = ExportDocumentBuilder.buildWeeklyProgressDocument(
       settings: settings,
       week: week,
       progressMap: progressMap,
       customHolidays: customHolidays,
       periodStartOverride: periodStartOverride,
       periodEndOverride: periodEndOverride,
-      leftBytes: assets.leftBytes,
-      rightBytes: assets.rightBytes,
-      headerBannerBytes: assets.headerBannerBytes,
     );
-
-    return doc.save();
+    return buildPdfFromDocument(
+      document: document,
+      settings: settings,
+      leftLogoBytes: leftLogoBytes,
+      rightLogoBytes: rightLogoBytes,
+      combinedHeaderBytes: combinedHeaderBytes,
+      loadAssetLogos: loadAssetLogos,
+    );
   }
 
   /// Compiles all provided [weeks] into a single multi-section Weekly Progress
@@ -543,253 +310,208 @@ class PdfExportService {
     Uint8List? combinedHeaderBytes,
     bool loadAssetLogos = true,
   }) async {
-    final assets = await _loadHeaderAssets(
+    final document = ExportDocumentBuilder.buildCompiledWeeklyProgressDocument(
+      settings: settings,
+      weeks: weeks,
+      progressMap: progressMap,
+      customHolidays: customHolidays,
+    );
+    return buildPdfFromDocument(
+      document: document,
       settings: settings,
       leftLogoBytes: leftLogoBytes,
       rightLogoBytes: rightLogoBytes,
       combinedHeaderBytes: combinedHeaderBytes,
       loadAssetLogos: loadAssetLogos,
     );
-
-    final doc = pw.Document();
-    final pageFormat = resolvePageFormat(settings.pagePreset);
-    final effectiveWeeks = weeks.isNotEmpty
-        ? weeks
-        : <OjtWeekRange>[
-            WeekOrganizer.buildWeek(
-              1,
-              settings,
-              loggedDateKeys: progressMap.entries
-                  .where((e) => !e.value.isEmpty)
-                  .map((e) => e.key)
-                  .toSet(),
-              customHolidays: customHolidays,
-            ),
-          ];
-
-    for (final week in effectiveWeeks) {
-      _appendWeeklyProgressPage(
-        doc: doc,
-        pageFormat: pageFormat,
-        settings: settings,
-        week: week,
-        progressMap: progressMap,
-        customHolidays: customHolidays,
-        leftBytes: assets.leftBytes,
-        rightBytes: assets.rightBytes,
-        headerBannerBytes: assets.headerBannerBytes,
-      );
-    }
-
-    return doc.save();
   }
 
-  void _appendWeeklyProgressPage({
-    required pw.Document doc,
-    required PdfPageFormat pageFormat,
-    required OjtSettings settings,
-    required OjtWeekRange week,
-    required Map<String, WeeklyProgressEntry> progressMap,
-    required Map<String, HolidayEntry> customHolidays,
-    DateTime? periodStartOverride,
-    DateTime? periodEndOverride,
-    Uint8List? leftBytes,
-    Uint8List? rightBytes,
-    Uint8List? headerBannerBytes,
+  double _fs(double base, ExportStyle style) {
+    final scale = style.fontScale;
+    if (!scale.isFinite || scale <= 0) return base;
+    return base * scale;
+  }
+
+  List<pw.Widget> _buildSheetWidgets({
+    required ExportDocument document,
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
   }) {
-    final rawStart = periodStartOverride ?? week.effectiveStart;
-    final rawEnd = periodEndOverride ?? week.effectiveEnd;
-    final periodStart = DateTime(rawStart.year, rawStart.month, rawStart.day);
-    final rawEndNorm = DateTime(rawEnd.year, rawEnd.month, rawEnd.day);
-    final periodEnd =
-        rawEndNorm.isBefore(periodStart) ? periodStart : rawEndNorm;
+    final isProgress = document.kind == ExportReportKind.weeklyProgress;
+    final widgets = <pw.Widget>[];
 
-    final hasDateOverride =
-        periodStartOverride != null || periodEndOverride != null;
-    final rawActiveDates = hasDateOverride
-        ? WeekOrganizer.buildDatesInRange(
-            start: periodStart,
-            end: periodEnd,
-            settings: settings,
-            loggedDateKeys: progressMap.entries
-                .where((e) => !e.value.isEmpty)
-                .map((e) => e.key)
-                .toSet(),
-            customHolidays: customHolidays,
-          )
-        : week.dates;
-
-    final activeDates = settings.exportLoggedDaysOnly
-        ? rawActiveDates.where((d) {
-            final entry = progressMap[PhHolidayCalendar.toDateKey(d)];
-            return entry != null && !entry.isEmpty;
-          }).toList(growable: false)
-        : rawActiveDates;
-
-    DateTime effectivePeriodStart = periodStart;
-    DateTime effectivePeriodEnd = periodEnd;
-    if (!hasDateOverride &&
-        settings.exportLoggedDaysOnly &&
-        activeDates.isNotEmpty) {
-      effectivePeriodStart = activeDates.first;
-      effectivePeriodEnd = activeDates.last;
-    }
-
-    final tableRows = <pw.TableRow>[
-      _progressHeaderRow(),
-    ];
-
-    for (final day in activeDates) {
-      final key = PhHolidayCalendar.toDateKey(day);
-      final entry = progressMap[key];
-      tableRows.add(
-        _progressDataRow(
-          dateText: _longDateFmt.format(day),
-          duties: entry?.duties ?? const <String>[],
-          problems: entry?.problemsEncountered ?? const <String>[],
-          remarks: entry?.remarks ?? '',
-        ),
-      );
-    }
-
-    // Ensure at least 5 rows on an empty week when padding is enabled so the
-    // blank form prints neatly. When removing extra rows, keep just one blank
-    // row if there are no data rows at all.
-    const minDataRows = 5;
-    if (settings.removeExtraPdfRows) {
-      if (tableRows.length == 1) {
-        tableRows.add(
-          _progressDataRow(
-            dateText: '',
-            duties: const <String>[],
-            problems: const <String>[],
-            remarks: '',
-            minHeight: 72,
-          ),
-        );
-      }
-    } else {
-      while (tableRows.length - 1 < minDataRows) {
-        tableRows.add(
-          _progressDataRow(
-            dateText: '',
-            duties: const <String>[],
-            problems: const <String>[],
-            remarks: '',
-            minHeight: 72,
-          ),
-        );
-      }
-    }
-
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: pageFormat,
-        header: (context) => pw.Padding(
-          padding: const pw.EdgeInsets.only(bottom: 12),
-          child: _buildInstitutionHeader(
-            settings: settings,
-            leftLogoBytes: leftBytes,
-            rightLogoBytes: rightBytes,
-            combinedHeaderBytes: headerBannerBytes,
+    widgets.add(
+      pw.Center(
+        child: pw.Text(
+          sanitizePdfText(sheet.documentTitle),
+          textAlign: pw.TextAlign.center,
+          style: pw.TextStyle(
+            font: fonts.primaryBold,
+            fontSize: _fs(isProgress ? 12.5 : 12, style),
           ),
         ),
-        build: (context) => <pw.Widget>[
-          pw.Center(
-            child: pw.Text(
-              'OJT WEEKLY PROGRESS REPORT',
-              style: pw.TextStyle(
-                font: pw.Font.helveticaBold(),
-                fontSize: 12.5,
-              ),
-            ),
-          ),
-          pw.SizedBox(height: 14),
-          _buildTraineeNameRow(settings),
-          pw.SizedBox(height: 6),
-          _buildSingleFieldRow(
-            label: 'Host Training Establishment:',
-            value: sanitizePdfText(settings.trainingPartner),
-          ),
-          pw.SizedBox(height: 6),
-          _buildPeriodCoveredRow(
-            startText: _longDateFmt.format(effectivePeriodStart),
-            endText: _longDateFmt.format(effectivePeriodEnd),
-          ),
-          pw.SizedBox(height: 6),
-          _buildSingleFieldRow(
-            label: 'Department Assigned:',
-            value: sanitizePdfText(settings.departmentAssigned),
-          ),
-          pw.SizedBox(height: 6),
-          _buildWeekNumberRow(
-            label: 'Week # :',
-            value: '${week.weekNumber}',
-          ),
-          pw.SizedBox(height: 10),
-          pw.Table(
-            border: pw.TableBorder.all(
-              color: PdfColors.black,
-              width: 0.8,
-            ),
-            columnWidths: const <int, pw.TableColumnWidth>{
-              0: pw.FlexColumnWidth(1.25),
-              1: pw.FlexColumnWidth(1.9),
-              2: pw.FlexColumnWidth(2.0),
-              3: pw.FlexColumnWidth(2.35),
-            },
-            children: tableRows,
-          ),
-          pw.SizedBox(height: 24),
-          _buildSignatureBlock(
-            leftPrimaryLabel: sanitizePdfText(settings.supervisorName.trim()),
-            leftRoleLabel: 'Immediate Superior',
-            leftSubLabel: '(Signature over printed name)',
-            rightPrimaryLabel: sanitizePdfText(settings.coordinatorName.trim()),
-            rightRoleLabel: 'OJT Coordinator',
-            rightSubLabel: '(Signature over printed name)',
-          ),
-        ],
       ),
     );
-  }
+    widgets.add(pw.SizedBox(height: 14));
 
-  pw.Widget _buildInstitutionHeader({
-    required OjtSettings settings,
-    required Uint8List? leftLogoBytes,
-    required Uint8List? rightLogoBytes,
-    Uint8List? combinedHeaderBytes,
-  }) {
-    if (settings.useOfficialHeaderBanner &&
-        leftLogoBytes != null &&
-        leftLogoBytes.isNotEmpty &&
-        combinedHeaderBytes != null &&
-        combinedHeaderBytes.isNotEmpty) {
-      return pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.center,
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: <pw.Widget>[
-          pw.SizedBox(
-            width: 1.03 * PdfPageFormat.inch,
-            height: 0.97 * PdfPageFormat.inch,
-            child: pw.Image(
-              pw.MemoryImage(leftLogoBytes),
-              fit: pw.BoxFit.contain,
-            ),
-          ),
-          pw.SizedBox(width: 0.12 * PdfPageFormat.inch),
-          pw.SizedBox(
-            width: 5.23 * PdfPageFormat.inch,
-            height: 1.23 * PdfPageFormat.inch,
-            child: pw.Image(
-              pw.MemoryImage(combinedHeaderBytes),
-              fit: pw.BoxFit.contain,
-            ),
-          ),
-        ],
+    if (style.showTraineeNameBlock) {
+      widgets.add(
+        _buildTraineeNameRow(sheet: sheet, style: style, fonts: fonts),
+      );
+      widgets.add(pw.SizedBox(height: 6));
+    }
+
+    for (final field in sheet.metadataFields) {
+      widgets.add(
+        _buildMetadataFieldRow(field: field, style: style, fonts: fonts),
+      );
+      widgets.add(pw.SizedBox(height: 6));
+    }
+    widgets.add(pw.SizedBox(height: 4));
+
+    widgets.add(
+      _buildReportTable(
+        documentKind: document.kind,
+        sheet: sheet,
+        style: style,
+        fonts: fonts,
+      ),
+    );
+
+    if (!isProgress && style.showTotalHoursRow) {
+      widgets.add(pw.SizedBox(height: 14));
+      widgets.add(
+        _buildTotalHoursRow(sheet: sheet, style: style, fonts: fonts),
+      );
+      widgets.add(pw.SizedBox(height: 22));
+    } else {
+      widgets.add(pw.SizedBox(height: isProgress ? 24 : 22));
+    }
+
+    if (style.showSignatures && sheet.signatories.isNotEmpty) {
+      widgets.add(
+        _buildSignatures(sheet: sheet, style: style, fonts: fonts),
       );
     }
 
+    if (sheet.footerNote.trim().isNotEmpty) {
+      widgets.add(pw.SizedBox(height: 14));
+      widgets.add(
+        pw.Text(
+          sanitizePdfText(sheet.footerNote),
+          style: pw.TextStyle(
+            font: fonts.primary,
+            fontSize: _fs(9, style),
+          ),
+        ),
+      );
+    }
+
+    return widgets;
+  }
+
+  pw.Widget _buildSheetHeader({
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+    required Uint8List? leftLogoBytes,
+    required Uint8List? rightLogoBytes,
+    required Uint8List? combinedHeaderBytes,
+  }) {
+    switch (style.headerStyle) {
+      case ExportHeaderStyle.none:
+        return pw.SizedBox.shrink();
+      case ExportHeaderStyle.officialBanner:
+        if (leftLogoBytes != null &&
+            leftLogoBytes.isNotEmpty &&
+            combinedHeaderBytes != null &&
+            combinedHeaderBytes.isNotEmpty) {
+          return pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.center,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: <pw.Widget>[
+              pw.SizedBox(
+                width: 1.03 * PdfPageFormat.inch,
+                height: 0.97 * PdfPageFormat.inch,
+                child: pw.Image(
+                  pw.MemoryImage(leftLogoBytes),
+                  fit: pw.BoxFit.contain,
+                ),
+              ),
+              pw.SizedBox(width: 0.12 * PdfPageFormat.inch),
+              pw.SizedBox(
+                width: 5.23 * PdfPageFormat.inch,
+                height: 1.23 * PdfPageFormat.inch,
+                child: pw.Image(
+                  pw.MemoryImage(combinedHeaderBytes),
+                  fit: pw.BoxFit.contain,
+                ),
+              ),
+            ],
+          );
+        }
+        return _buildCustomSchoolHeader(
+          sheet: sheet,
+          style: style,
+          fonts: fonts,
+          leftLogoBytes: leftLogoBytes,
+          rightLogoBytes: rightLogoBytes,
+        );
+      case ExportHeaderStyle.customSchoolHeader:
+        return _buildCustomSchoolHeader(
+          sheet: sheet,
+          style: style,
+          fonts: fonts,
+          leftLogoBytes: leftLogoBytes,
+          rightLogoBytes: rightLogoBytes,
+        );
+      case ExportHeaderStyle.textOnlyHeader:
+        return pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          children: <pw.Widget>[
+            pw.Text(
+              sanitizePdfText(sheet.institutionName),
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(
+                font: fonts.primaryBold,
+                fontSize: _fs(11, style),
+              ),
+            ),
+            if (sheet.institutionAddress.trim().isNotEmpty) ...<pw.Widget>[
+              pw.SizedBox(height: 2),
+              pw.Text(
+                sanitizePdfText(sheet.institutionAddress),
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(
+                  font: fonts.primary,
+                  fontSize: _fs(9.5, style),
+                ),
+              ),
+            ],
+            if (sheet.collegeName.trim().isNotEmpty) ...<pw.Widget>[
+              pw.SizedBox(height: 2),
+              pw.Text(
+                sanitizePdfText(sheet.collegeName),
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(
+                  font: fonts.primaryBold,
+                  fontSize: _fs(9.5, style),
+                ),
+              ),
+            ],
+          ],
+        );
+    }
+  }
+
+  pw.Widget _buildCustomSchoolHeader({
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+    required Uint8List? leftLogoBytes,
+    required Uint8List? rightLogoBytes,
+  }) {
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.center,
       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -798,35 +520,37 @@ class PdfExportService {
           bytes: leftLogoBytes,
           fallbackText: 'PLP',
           bgColor: PdfColors.green800,
+          style: style,
+          fonts: fonts,
         ),
         pw.Expanded(
           child: pw.Column(
             mainAxisSize: pw.MainAxisSize.min,
             children: <pw.Widget>[
               pw.Text(
-                sanitizePdfText(settings.institutionName),
+                sanitizePdfText(sheet.institutionName),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(
-                  font: pw.Font.helveticaBold(),
-                  fontSize: 10.5,
+                  font: fonts.primaryBold,
+                  fontSize: _fs(10.5, style),
                 ),
               ),
               pw.SizedBox(height: 2),
               pw.Text(
-                sanitizePdfText(settings.institutionAddress),
+                sanitizePdfText(sheet.institutionAddress),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(
-                  font: pw.Font.helvetica(),
-                  fontSize: 9.5,
+                  font: fonts.primary,
+                  fontSize: _fs(9.5, style),
                 ),
               ),
               pw.SizedBox(height: 2),
               pw.Text(
-                sanitizePdfText(settings.collegeName),
+                sanitizePdfText(sheet.collegeName),
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(
-                  font: pw.Font.helveticaBold(),
-                  fontSize: 9.5,
+                  font: fonts.primaryBold,
+                  fontSize: _fs(9.5, style),
                 ),
               ),
             ],
@@ -836,6 +560,8 @@ class PdfExportService {
           bytes: rightLogoBytes,
           fallbackText: 'CCS',
           bgColor: PdfColors.blueGrey700,
+          style: style,
+          fonts: fonts,
         ),
       ],
     );
@@ -845,6 +571,8 @@ class PdfExportService {
     required Uint8List? bytes,
     required String fallbackText,
     required PdfColor bgColor,
+    required ExportStyle style,
+    required _PdfFonts fonts,
   }) {
     if (bytes != null && bytes.isNotEmpty) {
       return pw.SizedBox(
@@ -867,25 +595,68 @@ class PdfExportService {
       child: pw.Text(
         fallbackText,
         style: pw.TextStyle(
-          font: pw.Font.helveticaBold(),
-          fontSize: 11,
+          font: fonts.primaryBold,
+          fontSize: _fs(11, style),
           color: bgColor,
         ),
       ),
     );
   }
 
-  pw.Widget _buildTraineeNameRow(OjtSettings settings) {
+  pw.Widget _buildTraineeNameRow({
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    final label = sanitizePdfText(sheet.traineeSectionLabel);
+    if (style.singleLineTraineeName) {
+      return pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.end,
+        children: <pw.Widget>[
+          pw.SizedBox(
+            width: 165,
+            child: pw.Text(
+              label,
+              style: pw.TextStyle(
+                font: fonts.primaryBold,
+                fontSize: _fs(10.5, style),
+              ),
+            ),
+          ),
+          pw.Expanded(
+            child: pw.Container(
+              padding: const pw.EdgeInsets.only(bottom: 2),
+              decoration: const pw.BoxDecoration(
+                border: pw.Border(
+                  bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
+                ),
+              ),
+              child: pw.Center(
+                child: pw.Text(
+                  sanitizePdfText(sheet.effectiveSingleLineName),
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                    font: fonts.secondaryBold,
+                    fontSize: _fs(10.5, style),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: <pw.Widget>[
         pw.SizedBox(
           width: 165,
           child: pw.Text(
-            'Name of Student Trainee:',
+            label,
             style: pw.TextStyle(
-              font: pw.Font.helveticaBold(),
-              fontSize: 10.5,
+              font: fonts.primaryBold,
+              fontSize: _fs(10.5, style),
             ),
           ),
         ),
@@ -901,38 +672,20 @@ class PdfExportService {
                 ),
                 child: pw.Row(
                   children: <pw.Widget>[
-                    pw.Expanded(
-                      child: pw.Center(
-                        child: pw.Text(
-                          sanitizePdfText(settings.familyName),
-                          style: pw.TextStyle(
-                            font: pw.Font.timesBold(),
-                            fontSize: 10.5,
-                          ),
-                        ),
-                      ),
+                    _buildNameColumn(
+                      value: sheet.familyName,
+                      style: style,
+                      fonts: fonts,
                     ),
-                    pw.Expanded(
-                      child: pw.Center(
-                        child: pw.Text(
-                          sanitizePdfText(settings.givenName),
-                          style: pw.TextStyle(
-                            font: pw.Font.timesBold(),
-                            fontSize: 10.5,
-                          ),
-                        ),
-                      ),
+                    _buildNameColumn(
+                      value: sheet.givenName,
+                      style: style,
+                      fonts: fonts,
                     ),
-                    pw.Expanded(
-                      child: pw.Center(
-                        child: pw.Text(
-                          sanitizePdfText(settings.middleName),
-                          style: pw.TextStyle(
-                            font: pw.Font.timesBold(),
-                            fontSize: 10.5,
-                          ),
-                        ),
-                      ),
+                    _buildNameColumn(
+                      value: sheet.middleName,
+                      style: style,
+                      fonts: fonts,
                     ),
                   ],
                 ),
@@ -940,38 +693,20 @@ class PdfExportService {
               pw.SizedBox(height: 2),
               pw.Row(
                 children: <pw.Widget>[
-                  pw.Expanded(
-                    child: pw.Center(
-                      child: pw.Text(
-                        'Family Name',
-                        style: pw.TextStyle(
-                          font: pw.Font.helvetica(),
-                          fontSize: 8.5,
-                        ),
-                      ),
-                    ),
+                  _buildNameSubLabel(
+                    text: sheet.familySubLabel,
+                    style: style,
+                    fonts: fonts,
                   ),
-                  pw.Expanded(
-                    child: pw.Center(
-                      child: pw.Text(
-                        'Given Name',
-                        style: pw.TextStyle(
-                          font: pw.Font.helvetica(),
-                          fontSize: 8.5,
-                        ),
-                      ),
-                    ),
+                  _buildNameSubLabel(
+                    text: sheet.givenSubLabel,
+                    style: style,
+                    fonts: fonts,
                   ),
-                  pw.Expanded(
-                    child: pw.Center(
-                      child: pw.Text(
-                        'Middle Name',
-                        style: pw.TextStyle(
-                          font: pw.Font.helvetica(),
-                          fontSize: 8.5,
-                        ),
-                      ),
-                    ),
+                  _buildNameSubLabel(
+                    text: sheet.middleSubLabel,
+                    style: style,
+                    fonts: fonts,
                   ),
                 ],
               ),
@@ -982,241 +717,253 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildSingleFieldRow({
-    required String label,
+  pw.Widget _buildNameColumn({
     required String value,
+    required ExportStyle style,
+    required _PdfFonts fonts,
   }) {
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.end,
-      children: <pw.Widget>[
-        pw.SizedBox(
-          width: 165,
-          child: pw.Text(
-            label,
-            style: pw.TextStyle(
-              font: pw.Font.helvetica(),
-              fontSize: 10.5,
-            ),
+    return pw.Expanded(
+      child: pw.Center(
+        child: pw.Text(
+          sanitizePdfText(value),
+          style: pw.TextStyle(
+            font: fonts.secondaryBold,
+            fontSize: _fs(10.5, style),
           ),
         ),
-        pw.Expanded(
-          child: pw.Container(
-            padding: const pw.EdgeInsets.only(bottom: 2),
-            decoration: const pw.BoxDecoration(
-              border: pw.Border(
-                bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
-              ),
-            ),
-            child: pw.Center(
-              child: pw.Text(
-                value,
-                style: pw.TextStyle(
-                  font: pw.Font.helvetica(),
-                  fontSize: 10.5,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  pw.Widget _buildPeriodCoveredRow({
-    required String startText,
-    required String endText,
-  }) {
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.end,
-      children: <pw.Widget>[
-        pw.SizedBox(
-          width: 165,
-          child: pw.Text(
-            'Training Period Covered:',
-            style: pw.TextStyle(
-              font: pw.Font.helvetica(),
-              fontSize: 10.5,
-            ),
-          ),
-        ),
-        pw.Expanded(
-          child: pw.Container(
-            padding: const pw.EdgeInsets.only(bottom: 2),
-            decoration: const pw.BoxDecoration(
-              border: pw.Border(
-                bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
-              ),
-            ),
-            child: pw.Center(
-              child: pw.Text(
-                startText,
-                style: pw.TextStyle(
-                  font: pw.Font.helvetica(),
-                  fontSize: 10,
-                ),
-              ),
-            ),
-          ),
-        ),
-        pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(horizontal: 10),
-          child: pw.Text(
-            'To',
-            style: pw.TextStyle(
-              font: pw.Font.helvetica(),
-              fontSize: 10,
-            ),
-          ),
-        ),
-        pw.Expanded(
-          child: pw.Container(
-            padding: const pw.EdgeInsets.only(bottom: 2),
-            decoration: const pw.BoxDecoration(
-              border: pw.Border(
-                bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
-              ),
-            ),
-            child: pw.Center(
-              child: pw.Text(
-                endText,
-                style: pw.TextStyle(
-                  font: pw.Font.helvetica(),
-                  fontSize: 10,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  pw.Widget _buildWeekNumberRow({
-    required String label,
-    required String value,
-  }) {
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.end,
-      children: <pw.Widget>[
-        pw.SizedBox(
-          width: 165,
-          child: pw.Text(
-            label,
-            style: pw.TextStyle(
-              font: pw.Font.helvetica(),
-              fontSize: 10.5,
-            ),
-          ),
-        ),
-        pw.Container(
-          width: 120,
-          padding: const pw.EdgeInsets.only(bottom: 2),
-          decoration: const pw.BoxDecoration(
-            border: pw.Border(
-              bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
-            ),
-          ),
-          child: pw.Center(
-            child: pw.Text(
-              value,
-              style: pw.TextStyle(
-                font: pw.Font.helvetica(),
-                fontSize: 10.5,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  pw.TableRow _attendanceHeaderRow() {
-    pw.Widget cell(String text) {
-      return pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 6),
-        child: pw.Center(
-          child: pw.Text(
-            text,
-            textAlign: pw.TextAlign.center,
-            style: pw.TextStyle(
-              font: pw.Font.helveticaBold(),
-              fontSize: 10.5,
-            ),
-          ),
-        ),
-      );
-    }
-
-    return pw.TableRow(
-      children: <pw.Widget>[
-        cell('Date'),
-        cell('Time-In'),
-        cell('Time-Out'),
-        cell('No. of Hrs Work'),
-      ],
-    );
-  }
-
-  pw.TableRow _attendanceDataRow({
-    required String dateText,
-    required String timeInText,
-    required String timeOutText,
-    required String hoursText,
-  }) {
-    final textStyle = pw.TextStyle(
-      font: pw.Font.times(),
-      fontSize: 10,
-    );
-    return pw.TableRow(
-      children: <pw.Widget>[
-        pw.Container(
-          height: 18,
-          alignment: pw.Alignment.centerLeft,
-          padding: const pw.EdgeInsets.symmetric(horizontal: 6),
-          child: pw.Text(dateText, style: textStyle),
-        ),
-        pw.Container(
-          height: 18,
-          alignment: pw.Alignment.center,
-          padding: const pw.EdgeInsets.symmetric(horizontal: 6),
-          child: pw.Text(timeInText, style: textStyle),
-        ),
-        pw.Container(
-          height: 18,
-          alignment: pw.Alignment.center,
-          padding: const pw.EdgeInsets.symmetric(horizontal: 6),
-          child: pw.Text(timeOutText, style: textStyle),
-        ),
-        pw.Container(
-          height: 18,
-          alignment: pw.Alignment.center,
-          padding: const pw.EdgeInsets.symmetric(horizontal: 6),
-          child: pw.Text(hoursText, style: textStyle),
-        ),
-      ],
-    );
-  }
-
-  pw.TableRow _attendanceBlankRow() {
-    return pw.TableRow(
-      children: List<pw.Widget>.generate(
-        4,
-        (_) => pw.SizedBox(height: 18),
       ),
     );
   }
 
-  pw.TableRow _progressHeaderRow() {
-    pw.Widget cell(String text) {
-      return pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+  pw.Widget _buildNameSubLabel({
+    required String text,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    return pw.Expanded(
+      child: pw.Center(
+        child: pw.Text(
+          sanitizePdfText(text),
+          textAlign: pw.TextAlign.center,
+          style: pw.TextStyle(
+            font: fonts.primary,
+            fontSize: _fs(8.5, style),
+          ),
+        ),
+      ),
+    );
+  }
+
+  pw.Widget _buildMetadataFieldRow({
+    required ExportMetadataField field,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    final labelStyle = pw.TextStyle(
+      font: fonts.primary,
+      fontSize: _fs(10.5, style),
+    );
+    final valueStyle = pw.TextStyle(
+      font: fonts.primary,
+      fontSize: _fs(10.5, style),
+    );
+
+    if (field.isRange) {
+      return pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.end,
+        children: <pw.Widget>[
+          pw.SizedBox(
+            width: 165,
+            child: pw.Text(
+              sanitizePdfText(field.label),
+              style: labelStyle,
+            ),
+          ),
+          _buildUnderlinedValue(
+            value: field.value,
+            style: style,
+            fonts: fonts,
+            fontSize: 10,
+          ),
+          pw.Padding(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 10),
+            child: pw.Text(
+              sanitizePdfText(field.rangeConnector),
+              style: pw.TextStyle(
+                font: fonts.primary,
+                fontSize: _fs(10, style),
+              ),
+            ),
+          ),
+          _buildUnderlinedValue(
+            value: field.endValue,
+            style: style,
+            fonts: fonts,
+            fontSize: 10,
+          ),
+        ],
+      );
+    }
+
+    if (field.isShortBox) {
+      return pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.end,
+        children: <pw.Widget>[
+          pw.SizedBox(
+            width: 165,
+            child: pw.Text(
+              sanitizePdfText(field.label),
+              style: labelStyle,
+            ),
+          ),
+          pw.Container(
+            width: 120,
+            padding: const pw.EdgeInsets.only(bottom: 2),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(
+                bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
+              ),
+            ),
+            child: pw.Center(
+              child: pw.Text(
+                sanitizePdfText(field.value),
+                style: valueStyle,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return pw.Row(
+      crossAxisAlignment: pw.CrossAxisAlignment.end,
+      children: <pw.Widget>[
+        pw.SizedBox(
+          width: 165,
+          child: pw.Text(
+            sanitizePdfText(field.label),
+            style: labelStyle,
+          ),
+        ),
+        _buildUnderlinedValue(
+          value: field.value,
+          style: style,
+          fonts: fonts,
+          fontSize: 10.5,
+        ),
+      ],
+    );
+  }
+
+  pw.Widget _buildUnderlinedValue({
+    required String value,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+    required double fontSize,
+  }) {
+    return pw.Expanded(
+      child: pw.Container(
+        padding: const pw.EdgeInsets.only(bottom: 2),
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            bottom: pw.BorderSide(color: PdfColors.black, width: 0.8),
+          ),
+        ),
         child: pw.Center(
           child: pw.Text(
-            text,
+            sanitizePdfText(value),
             textAlign: pw.TextAlign.center,
             style: pw.TextStyle(
-              font: pw.Font.helveticaBold(),
-              fontSize: 10.5,
+              font: fonts.primary,
+              fontSize: _fs(fontSize, style),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  pw.Widget _buildReportTable({
+    required ExportReportKind documentKind,
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    final isProgress = documentKind == ExportReportKind.weeklyProgress;
+    final defaultHeaders = isProgress
+        ? ExportDocumentBuilder.defaultProgressHeaders
+        : ExportDocumentBuilder.defaultAttendanceHeaders;
+    final headers =
+        sheet.tableHeaders.isEmpty ? defaultHeaders : sheet.tableHeaders;
+    final defaultWeights = isProgress
+        ? ExportDocumentBuilder.defaultProgressColumnWeights
+        : ExportDocumentBuilder.defaultAttendanceColumnWeights;
+    final weights = _resolveColumnWeights(style.columnFlexWeights, defaultWeights);
+
+    final columnWidths = <int, pw.TableColumnWidth>{
+      for (var i = 0; i < 4; i++) i: pw.FlexColumnWidth(weights[i]),
+    };
+    final border = style.showTableBorders
+        ? pw.TableBorder.all(color: PdfColors.black, width: 0.8)
+        : null;
+
+    final rows = <pw.TableRow>[
+      _buildTableHeaderRow(
+        headers: headers,
+        verticalPadding: isProgress ? 6 : 5,
+        style: style,
+        fonts: fonts,
+      ),
+    ];
+
+    if (isProgress) {
+      for (final row in sheet.progressRows) {
+        rows.add(_buildProgressRow(row, style: style, fonts: fonts));
+      }
+    } else {
+      for (final row in sheet.attendanceRows) {
+        rows.add(_buildAttendanceRow(row, style: style, fonts: fonts));
+      }
+    }
+
+    return pw.Table(
+      border: border,
+      columnWidths: columnWidths,
+      children: rows,
+    );
+  }
+
+  List<double> _resolveColumnWeights(
+    List<double> custom,
+    List<double> fallback,
+  ) {
+    if (custom.length == 4 &&
+        custom.every((weight) => weight.isFinite && weight > 0)) {
+      return custom;
+    }
+    return fallback;
+  }
+
+  pw.TableRow _buildTableHeaderRow({
+    required List<String> headers,
+    required double verticalPadding,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    pw.Widget cell(int index) {
+      final text = index < headers.length ? headers[index] : '';
+      return pw.Padding(
+        padding: pw.EdgeInsets.symmetric(
+          vertical: verticalPadding,
+          horizontal: 6,
+        ),
+        child: pw.Center(
+          child: pw.Text(
+            sanitizePdfText(text),
+            textAlign: pw.TextAlign.center,
+            style: pw.TextStyle(
+              font: fonts.primaryBold,
+              fontSize: _fs(10.5, style),
             ),
           ),
         ),
@@ -1225,72 +972,154 @@ class PdfExportService {
 
     return pw.TableRow(
       children: <pw.Widget>[
-        cell('Date'),
-        cell('Duties'),
-        cell('Problem\nEncountered'),
-        cell('Remarks'),
+        cell(0),
+        cell(1),
+        cell(2),
+        cell(3),
       ],
     );
   }
 
-  pw.TableRow _progressDataRow({
-    required String dateText,
-    required List<String> duties,
-    required List<String> problems,
-    required String remarks,
-    double minHeight = 54,
+  pw.TableRow _buildAttendanceRow(
+    ExportAttendanceRow row, {
+    required ExportStyle style,
+    required _PdfFonts fonts,
   }) {
+    final height = style.rowDensity.attendanceRowHeight;
+    if (row.isBlankSeparator) {
+      return pw.TableRow(
+        children: List<pw.Widget>.generate(
+          4,
+          (_) => pw.SizedBox(height: height),
+        ),
+      );
+    }
+    final textStyle = pw.TextStyle(
+      font: fonts.secondary,
+      fontSize: _fs(10, style),
+    );
+
+    pw.Widget cell(String text, pw.Alignment alignment) {
+      return pw.Container(
+        height: height,
+        alignment: alignment,
+        padding: const pw.EdgeInsets.symmetric(horizontal: 6),
+        child: pw.Text(sanitizePdfText(text), style: textStyle),
+      );
+    }
+
+    return pw.TableRow(
+      children: <pw.Widget>[
+        cell(row.dateText, pw.Alignment.centerLeft),
+        cell(row.timeInText, pw.Alignment.center),
+        cell(row.timeOutText, pw.Alignment.center),
+        cell(row.hoursText, pw.Alignment.center),
+      ],
+    );
+  }
+
+  pw.TableRow _buildProgressRow(
+    ExportProgressRow row, {
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    final minHeight = style.rowDensity.progressRowMinHeight;
+    final textStyle = pw.TextStyle(
+      font: fonts.primary,
+      fontSize: _fs(9.5, style),
+    );
+
+    pw.Widget cell(pw.Widget child, {pw.Alignment? alignment}) {
+      return pw.Container(
+        constraints: pw.BoxConstraints(minHeight: minHeight),
+        alignment: alignment,
+        padding: const pw.EdgeInsets.all(6),
+        child: child,
+      );
+    }
+
+    if (row.isBlankRow) {
+      return pw.TableRow(
+        verticalAlignment: pw.TableCellVerticalAlignment.middle,
+        children: <pw.Widget>[
+          cell(pw.Text('', textAlign: pw.TextAlign.center, style: textStyle),
+              alignment: pw.Alignment.center),
+          cell(pw.SizedBox()),
+          cell(pw.SizedBox()),
+          cell(pw.SizedBox()),
+        ],
+      );
+    }
+
     return pw.TableRow(
       verticalAlignment: pw.TableCellVerticalAlignment.middle,
       children: <pw.Widget>[
-        pw.Container(
-          constraints: pw.BoxConstraints(minHeight: minHeight),
-          alignment: pw.Alignment.center,
-          padding: const pw.EdgeInsets.all(6),
-          child: pw.Text(
-            dateText,
+        cell(
+          pw.Text(
+            sanitizePdfText(row.dateText),
             textAlign: pw.TextAlign.center,
-            style: pw.TextStyle(
-              font: pw.Font.helvetica(),
-              fontSize: 9.5,
-            ),
+            style: textStyle,
+          ),
+          alignment: pw.Alignment.center,
+        ),
+        cell(
+          _buildProgressList(
+            row.duties,
+            bullet: row.bulletDuties,
+            style: style,
+            fonts: fonts,
           ),
         ),
-        pw.Container(
-          constraints: pw.BoxConstraints(minHeight: minHeight),
-          padding: const pw.EdgeInsets.all(6),
-          child: _buildBulletList(duties),
+        cell(
+          _buildProgressList(
+            row.problems,
+            bullet: row.bulletProblems,
+            style: style,
+            fonts: fonts,
+          ),
         ),
-        pw.Container(
-          constraints: pw.BoxConstraints(minHeight: minHeight),
-          padding: const pw.EdgeInsets.all(6),
-          child: _buildBulletList(problems),
-        ),
-        pw.Container(
-          constraints: pw.BoxConstraints(minHeight: minHeight),
-          padding: const pw.EdgeInsets.all(6),
-          child: pw.Text(
-            sanitizePdfText(remarks),
-            style: pw.TextStyle(
-              font: pw.Font.helvetica(),
-              fontSize: 9.5,
-            ),
+        cell(
+          pw.Text(
+            sanitizePdfText(row.remarks),
+            style: textStyle,
           ),
         ),
       ],
     );
   }
 
-  /// Draws bullet points using vector circles so built-in Helvetica/Times
-  /// never emit missing-glyph warnings for Unicode bullets.
-  pw.Widget _buildBulletList(List<String> items) {
+  pw.Widget _buildProgressList(
+    List<String> items, {
+    required bool bullet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
     final cleaned = items
-        .map((e) => sanitizePdfText(e).trim())
-        .where((e) => e.isNotEmpty)
+        .map((item) => sanitizePdfText(item).trim())
+        .where((item) => item.isNotEmpty)
         .toList();
     if (cleaned.isEmpty) {
       return pw.SizedBox();
     }
+    final itemStyle = pw.TextStyle(
+      font: fonts.primary,
+      fontSize: _fs(9.5, style),
+    );
+
+    if (!bullet) {
+      return pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: cleaned
+            .map(
+              (item) => pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 3),
+                child: pw.Text(item, style: itemStyle),
+              ),
+            )
+            .toList(),
+      );
+    }
+
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: cleaned.map((item) {
@@ -1311,13 +1140,7 @@ class PdfExportService {
                 ),
               ),
               pw.Expanded(
-                child: pw.Text(
-                  item,
-                  style: pw.TextStyle(
-                    font: pw.Font.helvetica(),
-                    fontSize: 9.5,
-                  ),
-                ),
+                child: pw.Text(item, style: itemStyle),
               ),
             ],
           ),
@@ -1326,96 +1149,217 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildSignatureBlock({
-    required String leftPrimaryLabel,
-    required String leftRoleLabel,
-    required String? leftSubLabel,
-    required String rightPrimaryLabel,
-    required String rightRoleLabel,
-    required String? rightSubLabel,
+  pw.Widget _buildTotalHoursRow({
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
   }) {
-    pw.Widget columnBlock({
-      required String heading,
-      required String primaryName,
-      required String roleLabel,
-      required String? subLabel,
-    }) {
-      return pw.Expanded(
-        child: pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: <pw.Widget>[
-            pw.Text(
-              heading,
-              style: pw.TextStyle(
-                font: pw.Font.helvetica(),
-                fontSize: 10.5,
-              ),
-            ),
-            pw.SizedBox(height: 24),
-            pw.Center(
-              child: pw.Column(
-                children: <pw.Widget>[
-                  pw.Container(
-                    width: 185,
-                    height: 18,
-                    alignment: pw.Alignment.bottomCenter,
-                    padding: const pw.EdgeInsets.only(bottom: 2),
-                    decoration: const pw.BoxDecoration(
-                      border: pw.Border(
-                        bottom:
-                            pw.BorderSide(color: PdfColors.black, width: 0.9),
-                      ),
-                    ),
-                    child: pw.Text(
-                      primaryName,
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(
-                        font: pw.Font.helveticaBold(),
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-                  pw.SizedBox(height: 3),
-                  pw.Text(
-                    roleLabel,
-                    style: pw.TextStyle(
-                      font: pw.Font.helvetica(),
-                      fontSize: 10,
-                    ),
-                  ),
-                  if (subLabel != null)
-                    pw.Text(
-                      subLabel,
-                      style: pw.TextStyle(
-                        font: pw.Font.helvetica(),
-                        fontSize: 8.5,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      crossAxisAlignment: pw.CrossAxisAlignment.end,
       children: <pw.Widget>[
-        columnBlock(
-          heading: 'Signed by:',
-          primaryName: leftPrimaryLabel,
-          roleLabel: leftRoleLabel,
-          subLabel: leftSubLabel,
+        pw.Text(
+          sanitizePdfText(sheet.totalHoursLabel),
+          style: pw.TextStyle(
+            font: fonts.primary,
+            fontSize: _fs(10.5, style),
+          ),
         ),
-        pw.SizedBox(width: 24),
-        columnBlock(
-          heading: 'Checked/Verified by:',
-          primaryName: rightPrimaryLabel,
-          roleLabel: rightRoleLabel,
-          subLabel: rightSubLabel,
+        pw.SizedBox(width: 12),
+        pw.Container(
+          width: 110,
+          padding: const pw.EdgeInsets.only(bottom: 2),
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(
+              bottom: pw.BorderSide(color: PdfColors.black, width: 0.9),
+            ),
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: <pw.Widget>[
+              pw.SizedBox(width: 8),
+              pw.Text(
+                sanitizePdfText(sheet.effectiveTotalHoursText),
+                style: pw.TextStyle(
+                  font: fonts.secondaryBold,
+                  fontSize: _fs(10.5, style),
+                ),
+              ),
+              pw.Text(
+                sanitizePdfText(sheet.totalHoursUnit),
+                style: pw.TextStyle(
+                  font: fonts.primary,
+                  fontSize: _fs(10, style),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
+  }
+
+  pw.Widget _buildSignatures({
+    required ExportSheet sheet,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    final signatories = sheet.signatories;
+    if (signatories.isEmpty) {
+      return pw.SizedBox();
+    }
+    final blocks = signatories
+        .map((signatory) => _buildSignatoryBlock(
+              signatory: signatory,
+              style: style,
+              fonts: fonts,
+            ))
+        .toList();
+
+    if (blocks.length == 1) {
+      return pw.Center(
+        child: pw.SizedBox(width: 240, child: blocks.first),
+      );
+    }
+
+    final rows = <pw.Widget>[];
+    for (var i = 0; i < blocks.length; i += 2) {
+      if (i > 0) {
+        rows.add(pw.SizedBox(height: 18));
+      }
+      if (i + 1 < blocks.length) {
+        rows.add(
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: <pw.Widget>[
+              pw.Expanded(child: blocks[i]),
+              pw.SizedBox(width: 24),
+              pw.Expanded(child: blocks[i + 1]),
+            ],
+          ),
+        );
+      } else {
+        rows.add(
+          pw.Center(
+            child: pw.SizedBox(width: 240, child: blocks[i]),
+          ),
+        );
+      }
+    }
+
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: rows,
+    );
+  }
+
+  pw.Widget _buildSignatoryBlock({
+    required ExportSignatory signatory,
+    required ExportStyle style,
+    required _PdfFonts fonts,
+  }) {
+    final subLabel = sanitizePdfText(signatory.subLabel);
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: <pw.Widget>[
+        pw.Text(
+          sanitizePdfText(signatory.heading),
+          style: pw.TextStyle(
+            font: fonts.primary,
+            fontSize: _fs(10.5, style),
+          ),
+        ),
+        pw.SizedBox(height: 24),
+        pw.Center(
+          child: pw.Column(
+            children: <pw.Widget>[
+              pw.Container(
+                width: 185,
+                height: 18,
+                alignment: pw.Alignment.bottomCenter,
+                padding: const pw.EdgeInsets.only(bottom: 2),
+                decoration: const pw.BoxDecoration(
+                  border: pw.Border(
+                    bottom: pw.BorderSide(color: PdfColors.black, width: 0.9),
+                  ),
+                ),
+                child: pw.Text(
+                  sanitizePdfText(signatory.name),
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                    font: fonts.primaryBold,
+                    fontSize: _fs(10, style),
+                  ),
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Text(
+                sanitizePdfText(signatory.roleLabel),
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(
+                  font: fonts.primary,
+                  fontSize: _fs(10, style),
+                ),
+              ),
+              if (subLabel.trim().isNotEmpty)
+                pw.Text(
+                  subLabel,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                    font: fonts.primary,
+                    fontSize: _fs(8.5, style),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PdfFonts {
+  const _PdfFonts({
+    required this.primary,
+    required this.primaryBold,
+    required this.secondary,
+    required this.secondaryBold,
+  });
+
+  final pw.Font primary;
+  final pw.Font primaryBold;
+  final pw.Font secondary;
+  final pw.Font secondaryBold;
+
+  factory _PdfFonts.forFamily(ExportFontFamily family) {
+    switch (family) {
+      case ExportFontFamily.classic:
+        return _PdfFonts(
+          primary: pw.Font.helvetica(),
+          primaryBold: pw.Font.helveticaBold(),
+          secondary: pw.Font.times(),
+          secondaryBold: pw.Font.timesBold(),
+        );
+      case ExportFontFamily.sans:
+        return _PdfFonts(
+          primary: pw.Font.helvetica(),
+          primaryBold: pw.Font.helveticaBold(),
+          secondary: pw.Font.helvetica(),
+          secondaryBold: pw.Font.helveticaBold(),
+        );
+      case ExportFontFamily.serif:
+        return _PdfFonts(
+          primary: pw.Font.times(),
+          primaryBold: pw.Font.timesBold(),
+          secondary: pw.Font.times(),
+          secondaryBold: pw.Font.timesBold(),
+        );
+      case ExportFontFamily.mono:
+        return _PdfFonts(
+          primary: pw.Font.courier(),
+          primaryBold: pw.Font.courierBold(),
+          secondary: pw.Font.courier(),
+          secondaryBold: pw.Font.courierBold(),
+        );
+    }
   }
 }

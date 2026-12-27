@@ -9,11 +9,14 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../data/services/pdf_export_service.dart';
+import '../../../domain/models/export_document.dart';
 import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../../domain/services/week_organizer.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/minimal_components.dart';
 import '../../view_models/ojt_view_model.dart';
+import 'export_editor_screen.dart';
+import 'text_summary_editor_sheet.dart';
 
 /// Dedicated Reports tab for generating and exporting Folio PDF forms.
 class ReportsView extends StatefulWidget {
@@ -30,6 +33,7 @@ class _ReportsViewState extends State<ReportsView> {
   late int _progressWeekNumber;
   String? _lastStartDate;
   bool _isExporting = false;
+  final Map<String, bool> _useDraftOverride = <String, bool>{};
 
   DateTime? _attendanceStartOverride;
   DateTime? _attendanceEndOverride;
@@ -60,6 +64,340 @@ class _ReportsViewState extends State<ReportsView> {
     if (mounted) {
       setState(() => _syncToCurrentStart());
     }
+  }
+
+  bool _shouldUseDraft(String draftKey) {
+    if (!widget.viewModel.hasExportDraft(draftKey)) return false;
+    return _useDraftOverride[draftKey] ?? true;
+  }
+
+  ExportDocument _resolveActiveDocument({
+    required String draftKey,
+    required ExportDocument Function() buildAuto,
+  }) {
+    if (_shouldUseDraft(draftKey)) {
+      final saved = widget.viewModel.getExportDraftDocument(draftKey);
+      if (saved != null) return saved;
+    }
+    return buildAuto();
+  }
+
+  void _setUseDraft(String draftKey, bool useDraft) {
+    setState(() {
+      _useDraftOverride[draftKey] = useDraft;
+    });
+  }
+
+  Future<void> _discardDraft(String draftKey) async {
+    await widget.viewModel.deleteExportDraft(draftKey);
+    if (mounted) {
+      setState(() {
+        _useDraftOverride.remove(draftKey);
+      });
+    }
+  }
+
+  String _toDocxFilename(String pdfFilename) {
+    if (pdfFilename.toLowerCase().endsWith('.pdf')) {
+      return '${pdfFilename.substring(0, pdfFilename.length - 4)}.docx';
+    }
+    return '$pdfFilename.docx';
+  }
+
+  Widget _buildSavedDraftBadge(BuildContext context) {
+    final pal = context.palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: pal.lightAccent,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: pal.border),
+      ),
+      child: Text(
+        'Saved Draft',
+        style: TextStyle(
+          fontFamily: 'PlusJakartaSans',
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          color: pal.textSecondary,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDraftControls(BuildContext context, String draftKey) {
+    if (!widget.viewModel.hasExportDraft(draftKey)) {
+      return const SizedBox.shrink();
+    }
+    final pal = context.palette;
+    final usingDraft = _shouldUseDraft(draftKey);
+
+    Widget option(String label, bool selected, VoidCallback onTap) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: selected ? pal.accent : pal.background,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? pal.accent : pal.border),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: selected ? pal.onAccent : pal.primaryText,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          _buildSavedDraftBadge(context),
+          option('Use Draft', usingDraft, () => _setUseDraft(draftKey, true)),
+          option('Use Auto', !usingDraft, () => _setUseDraft(draftKey, false)),
+          InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => _discardDraft(draftKey),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text(
+                'Discard',
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: pal.accentDark,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSecondaryExportRow({
+    required BuildContext context,
+    required VoidCallback onCustomize,
+    required VoidCallback onWord,
+  }) {
+    final style = OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+    );
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: onCustomize,
+            style: style,
+            icon: const Icon(Icons.tune_rounded, size: 16),
+            label: const Text(
+              'Customize',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: onWord,
+            style: style,
+            icon: const Icon(Icons.description_outlined, size: 16),
+            label: const Text(
+              'Word (.docx)',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _previewDocument({
+    required String filename,
+    required ExportDocument Function() resolveDocument,
+  }) async {
+    if (_isExporting) return;
+    final doc = resolveDocument();
+    await _previewPdf(
+      title: filename,
+      style: doc.style,
+      buildBytes: () => widget.viewModel.buildPdfFromDocument(doc),
+    );
+  }
+
+  Future<void> _shareDocumentPdf({
+    required String filename,
+    required ExportDocument Function() resolveDocument,
+  }) async {
+    if (_isExporting) return;
+    final doc = resolveDocument();
+    await _sharePdf(
+      filename: filename,
+      buildBytes: () => widget.viewModel.buildPdfFromDocument(doc),
+    );
+  }
+
+  Future<void> _shareDocx({
+    required String filename,
+    required Future<Uint8List> Function() buildBytes,
+  }) async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      final bytes = await buildBytes();
+      final tempDir = await getTemporaryDirectory();
+      final outFile = File(p.join(tempDir.path, filename));
+      await outFile.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles(<XFile>[XFile(outFile.path)], text: filename);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to export Word document: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
+  }
+
+  Future<void> _openExportEditor({
+    required String draftKey,
+    required ExportDocument Function() resolveDocument,
+    required ExportDocument Function() buildAutoDocument,
+    required String pdfFilename,
+    required bool allowMultiSheet,
+  }) async {
+    if (_isExporting) return;
+    final initialDocument = resolveDocument();
+    final kind = initialDocument.kind;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ExportEditorScreen(
+          initialDocument: initialDocument,
+          buildAutoDocument: buildAutoDocument,
+          buildBlankSheet: (tabLabel) => widget.viewModel.buildBlankExportSheet(
+            kind: kind,
+            tabLabel: tabLabel,
+          ),
+          onPreviewPdf: (doc) => _previewPdf(
+            title: pdfFilename,
+            style: doc.style,
+            buildBytes: () => widget.viewModel.buildPdfFromDocument(doc),
+          ),
+          onSharePdf: (doc) => _sharePdf(
+            filename: pdfFilename,
+            buildBytes: () => widget.viewModel.buildPdfFromDocument(doc),
+          ),
+          onShareDocx: (doc) => _shareDocx(
+            filename: _toDocxFilename(pdfFilename),
+            buildBytes: () => widget.viewModel.buildDocxFromDocument(doc),
+          ),
+          onSaveDraft: (doc) async {
+            await widget.viewModel.saveExportDraft(doc);
+            if (mounted) {
+              setState(() {
+                _useDraftOverride.remove(draftKey);
+              });
+            }
+          },
+          onDiscardDraft: () async {
+            await widget.viewModel.deleteExportDraft(draftKey);
+            if (mounted) {
+              setState(() {
+                _useDraftOverride.remove(draftKey);
+              });
+            }
+          },
+          onSaveTemplate: (template) =>
+              widget.viewModel.saveExportTemplate(template),
+          hasSavedDraft: widget.viewModel.hasExportDraft(draftKey),
+          hasCustomTemplate:
+              widget.viewModel.settings.exportTemplate?.hasCustomizations ??
+                  false,
+          allowMultiSheet: allowMultiSheet,
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _openTextSummaryEditor() async {
+    if (!mounted) return;
+    final draftKey = OjtViewModel.textSummaryDraftKey;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) {
+        return AnimatedBuilder(
+          animation: widget.viewModel,
+          builder: (_, __) {
+            final autoGenerated = widget.viewModel.generateTextSummary();
+            final initialText =
+                widget.viewModel.getTextSummaryDraft() ?? autoGenerated;
+            return TextSummaryEditorSheet(
+              initialText: initialText,
+              autoGeneratedText: autoGenerated,
+              hasSavedDraft: widget.viewModel.hasExportDraft(draftKey),
+              onSaveDraft: (text) async {
+                await widget.viewModel.saveTextSummaryDraft(text);
+                if (mounted) setState(() {});
+              },
+              onResetDraft: () async {
+                await widget.viewModel.deleteExportDraft(draftKey);
+                if (mounted) setState(() {});
+              },
+              onCopy: (text) async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (mounted) {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    const SnackBar(
+                      content: Text('OJT Summary copied to clipboard!'),
+                    ),
+                  );
+                }
+              },
+              onShare: (text) async {
+                try {
+                  final tempDir = await getTemporaryDirectory();
+                  final file = File(p.join(tempDir.path, 'OJT_Summary.txt'));
+                  await file.writeAsString(text, flush: true);
+                  await Share.shareXFiles(
+                    <XFile>[XFile(file.path)],
+                    text: 'OJT Progress Summary',
+                  );
+                } catch (error) {
+                  if (mounted) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(content: Text('Unable to share summary: $error')),
+                    );
+                  }
+                }
+              },
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -131,6 +469,65 @@ class _ReportsViewState extends State<ReportsView> {
         : 'Holidays exempted unless logged';
     final compiledPairs = widget.viewModel.buildCompilationAttendancePairs();
     final compiledWeeks = widget.viewModel.buildCompilationProgressWeeks();
+    final hasCustomTemplate =
+        settings.exportTemplate?.hasCustomizations ?? false;
+
+    final attendanceDraftKey = OjtViewModel.attendanceDraftKey(
+      _attendancePairIndex,
+    );
+    final progressDraftKey = OjtViewModel.progressDraftKey(
+      _progressWeekNumber,
+    );
+    const compiledAttendanceDraftKey = OjtViewModel.compiledAttendanceDraftKey;
+    const compiledProgressDraftKey = OjtViewModel.compiledProgressDraftKey;
+
+    const compiledAttendancePdfName =
+        'OJT_Daily_Attendance_Compilation_All_Weeks.pdf';
+    const compiledProgressPdfName =
+        'OJT_Weekly_Progress_Compilation_All_Weeks.pdf';
+    final attendancePdfName =
+        'Daily_Attendance_${pair.weekNumberLabel}_${fileDateFmt.format(attStart)}_${fileDateFmt.format(attEnd)}.pdf';
+    final progressPdfName =
+        'Weekly_Progress_Week_${week.weekNumber}_${fileDateFmt.format(progStart)}_${fileDateFmt.format(progEnd)}.pdf';
+
+    ExportDocument buildAttendanceAuto() =>
+        widget.viewModel.buildDailyAttendanceDocument(
+          pairIndex: _attendancePairIndex,
+          periodStartOverride: _attendanceStartOverride,
+          periodEndOverride: _attendanceEndOverride,
+        );
+    ExportDocument resolveAttendanceDoc() => _resolveActiveDocument(
+          draftKey: attendanceDraftKey,
+          buildAuto: buildAttendanceAuto,
+        );
+
+    ExportDocument buildProgressAuto() =>
+        widget.viewModel.buildWeeklyProgressDocument(
+          weekNumber: _progressWeekNumber,
+          periodStartOverride: _progressStartOverride,
+          periodEndOverride: _progressEndOverride,
+        );
+    ExportDocument resolveProgressDoc() => _resolveActiveDocument(
+          draftKey: progressDraftKey,
+          buildAuto: buildProgressAuto,
+        );
+
+    ExportDocument buildCompiledAttendanceAuto() =>
+        widget.viewModel.buildCompiledDailyAttendanceDocument();
+    ExportDocument resolveCompiledAttendanceDoc() => _resolveActiveDocument(
+          draftKey: compiledAttendanceDraftKey,
+          buildAuto: buildCompiledAttendanceAuto,
+        );
+
+    ExportDocument buildCompiledProgressAuto() =>
+        widget.viewModel.buildCompiledWeeklyProgressDocument();
+    ExportDocument resolveCompiledProgressDoc() => _resolveActiveDocument(
+          draftKey: compiledProgressDraftKey,
+          buildAuto: buildCompiledProgressAuto,
+        );
+
+    final hasSummaryDraft = widget.viewModel
+        .hasExportDraft(OjtViewModel.textSummaryDraftKey);
 
     return SafeArea(
       bottom: false,
@@ -215,6 +612,53 @@ class _ReportsViewState extends State<ReportsView> {
                             ),
                           ),
                         ),
+                        if (hasCustomTemplate) ...<Widget>[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: pal.lightAccent,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: pal.border),
+                            ),
+                            child: Text(
+                              'Custom Template',
+                              style: TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.4,
+                                color: pal.accentDark,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () async {
+                              await widget.viewModel.resetExportTemplate();
+                              if (mounted) setState(() {});
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                'Reset',
+                                style: TextStyle(
+                                  fontFamily: 'PlusJakartaSans',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.accentDark,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -457,19 +901,14 @@ class _ReportsViewState extends State<ReportsView> {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      _buildDraftControls(context, attendanceDraftKey),
                       Row(
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () => _previewPdf(
-                                title:
-                                    'Daily_Attendance_${pair.weekNumberLabel}_${fileDateFmt.format(attStart)}_${fileDateFmt.format(attEnd)}.pdf',
-                                buildBytes: () =>
-                                    widget.viewModel.buildDailyAttendancePdf(
-                                  pairIndex: _attendancePairIndex,
-                                  periodStartOverride: _attendanceStartOverride,
-                                  periodEndOverride: _attendanceEndOverride,
-                                ),
+                              onPressed: () => _previewDocument(
+                                filename: attendancePdfName,
+                                resolveDocument: resolveAttendanceDoc,
                               ),
                               icon: const Icon(Icons.visibility_outlined,
                                   size: 18),
@@ -483,15 +922,9 @@ class _ReportsViewState extends State<ReportsView> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton.icon(
-                              onPressed: () => _sharePdf(
-                                filename:
-                                    'Daily_Attendance_${pair.weekNumberLabel}_${fileDateFmt.format(attStart)}_${fileDateFmt.format(attEnd)}.pdf',
-                                buildBytes: () =>
-                                    widget.viewModel.buildDailyAttendancePdf(
-                                  pairIndex: _attendancePairIndex,
-                                  periodStartOverride: _attendanceStartOverride,
-                                  periodEndOverride: _attendanceEndOverride,
-                                ),
+                              onPressed: () => _shareDocumentPdf(
+                                filename: attendancePdfName,
+                                resolveDocument: resolveAttendanceDoc,
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
                               label: const Text(
@@ -502,6 +935,24 @@ class _ReportsViewState extends State<ReportsView> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSecondaryExportRow(
+                        context: context,
+                        onCustomize: () => _openExportEditor(
+                          draftKey: attendanceDraftKey,
+                          resolveDocument: resolveAttendanceDoc,
+                          buildAutoDocument: buildAttendanceAuto,
+                          pdfFilename: attendancePdfName,
+                          allowMultiSheet: false,
+                        ),
+                        onWord: () => _shareDocx(
+                          filename: _toDocxFilename(attendancePdfName),
+                          buildBytes: () async {
+                            final doc = resolveAttendanceDoc();
+                            return widget.viewModel.buildDocxFromDocument(doc);
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -651,19 +1102,14 @@ class _ReportsViewState extends State<ReportsView> {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      _buildDraftControls(context, progressDraftKey),
                       Row(
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () => _previewPdf(
-                                title:
-                                    'Weekly_Progress_Week_${week.weekNumber}_${fileDateFmt.format(progStart)}_${fileDateFmt.format(progEnd)}.pdf',
-                                buildBytes: () =>
-                                    widget.viewModel.buildWeeklyProgressPdf(
-                                  weekNumber: _progressWeekNumber,
-                                  periodStartOverride: _progressStartOverride,
-                                  periodEndOverride: _progressEndOverride,
-                                ),
+                              onPressed: () => _previewDocument(
+                                filename: progressPdfName,
+                                resolveDocument: resolveProgressDoc,
                               ),
                               icon: const Icon(Icons.visibility_outlined,
                                   size: 18),
@@ -677,15 +1123,9 @@ class _ReportsViewState extends State<ReportsView> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton.icon(
-                              onPressed: () => _sharePdf(
-                                filename:
-                                    'Weekly_Progress_Week_${week.weekNumber}_${fileDateFmt.format(progStart)}_${fileDateFmt.format(progEnd)}.pdf',
-                                buildBytes: () =>
-                                    widget.viewModel.buildWeeklyProgressPdf(
-                                  weekNumber: _progressWeekNumber,
-                                  periodStartOverride: _progressStartOverride,
-                                  periodEndOverride: _progressEndOverride,
-                                ),
+                              onPressed: () => _shareDocumentPdf(
+                                filename: progressPdfName,
+                                resolveDocument: resolveProgressDoc,
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
                               label: const Text(
@@ -696,6 +1136,24 @@ class _ReportsViewState extends State<ReportsView> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSecondaryExportRow(
+                        context: context,
+                        onCustomize: () => _openExportEditor(
+                          draftKey: progressDraftKey,
+                          resolveDocument: resolveProgressDoc,
+                          buildAutoDocument: buildProgressAuto,
+                          pdfFilename: progressPdfName,
+                          allowMultiSheet: false,
+                        ),
+                        onWord: () => _shareDocx(
+                          filename: _toDocxFilename(progressPdfName),
+                          buildBytes: () async {
+                            final doc = resolveProgressDoc();
+                            return widget.viewModel.buildDocxFromDocument(doc);
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -729,15 +1187,17 @@ class _ReportsViewState extends State<ReportsView> {
                         ),
                       ),
                       const SizedBox(height: 8),
+                      _buildDraftControls(
+                        context,
+                        compiledAttendanceDraftKey,
+                      ),
                       Row(
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () => _previewPdf(
-                                title:
-                                    'OJT_Daily_Attendance_Compilation_All_Weeks.pdf',
-                                buildBytes: widget
-                                    .viewModel.buildCompiledDailyAttendancePdf,
+                              onPressed: () => _previewDocument(
+                                filename: compiledAttendancePdfName,
+                                resolveDocument: resolveCompiledAttendanceDoc,
                               ),
                               icon: const Icon(
                                 Icons.visibility_outlined,
@@ -753,11 +1213,9 @@ class _ReportsViewState extends State<ReportsView> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton.icon(
-                              onPressed: () => _sharePdf(
-                                filename:
-                                    'OJT_Daily_Attendance_Compilation_All_Weeks.pdf',
-                                buildBytes: widget
-                                    .viewModel.buildCompiledDailyAttendancePdf,
+                              onPressed: () => _shareDocumentPdf(
+                                filename: compiledAttendancePdfName,
+                                resolveDocument: resolveCompiledAttendanceDoc,
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
                               label: const Text(
@@ -768,6 +1226,26 @@ class _ReportsViewState extends State<ReportsView> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSecondaryExportRow(
+                        context: context,
+                        onCustomize: () => _openExportEditor(
+                          draftKey: compiledAttendanceDraftKey,
+                          resolveDocument: resolveCompiledAttendanceDoc,
+                          buildAutoDocument: buildCompiledAttendanceAuto,
+                          pdfFilename: compiledAttendancePdfName,
+                          allowMultiSheet: true,
+                        ),
+                        onWord: () => _shareDocx(
+                          filename:
+                              _toDocxFilename(compiledAttendancePdfName),
+                          buildBytes: () async {
+                            final doc = resolveCompiledAttendanceDoc();
+                            return widget.viewModel
+                                .buildDocxFromDocument(doc);
+                          },
+                        ),
                       ),
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 14),
@@ -783,15 +1261,17 @@ class _ReportsViewState extends State<ReportsView> {
                         ),
                       ),
                       const SizedBox(height: 8),
+                      _buildDraftControls(
+                        context,
+                        compiledProgressDraftKey,
+                      ),
                       Row(
                         children: <Widget>[
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () => _previewPdf(
-                                title:
-                                    'OJT_Weekly_Progress_Compilation_All_Weeks.pdf',
-                                buildBytes: widget
-                                    .viewModel.buildCompiledWeeklyProgressPdf,
+                              onPressed: () => _previewDocument(
+                                filename: compiledProgressPdfName,
+                                resolveDocument: resolveCompiledProgressDoc,
                               ),
                               icon: const Icon(
                                 Icons.visibility_outlined,
@@ -807,11 +1287,9 @@ class _ReportsViewState extends State<ReportsView> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton.icon(
-                              onPressed: () => _sharePdf(
-                                filename:
-                                    'OJT_Weekly_Progress_Compilation_All_Weeks.pdf',
-                                buildBytes: widget
-                                    .viewModel.buildCompiledWeeklyProgressPdf,
+                              onPressed: () => _shareDocumentPdf(
+                                filename: compiledProgressPdfName,
+                                resolveDocument: resolveCompiledProgressDoc,
                               ),
                               icon: const Icon(Icons.share_outlined, size: 18),
                               label: const Text(
@@ -822,6 +1300,25 @@ class _ReportsViewState extends State<ReportsView> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSecondaryExportRow(
+                        context: context,
+                        onCustomize: () => _openExportEditor(
+                          draftKey: compiledProgressDraftKey,
+                          resolveDocument: resolveCompiledProgressDoc,
+                          buildAutoDocument: buildCompiledProgressAuto,
+                          pdfFilename: compiledProgressPdfName,
+                          allowMultiSheet: true,
+                        ),
+                        onWord: () => _shareDocx(
+                          filename: _toDocxFilename(compiledProgressPdfName),
+                          buildBytes: () async {
+                            final doc = resolveCompiledProgressDoc();
+                            return widget.viewModel
+                                .buildDocxFromDocument(doc);
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -837,14 +1334,24 @@ class _ReportsViewState extends State<ReportsView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(
-                        'OJT Progress Text Summary',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: pal.primaryText,
-                        ),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              'OJT Progress Text Summary',
+                              style: TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: pal.primaryText,
+                              ),
+                            ),
+                          ),
+                          if (hasSummaryDraft) ...<Widget>[
+                            const SizedBox(width: 8),
+                            _buildSavedDraftBadge(context),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 6),
                       Text(
@@ -861,7 +1368,8 @@ class _ReportsViewState extends State<ReportsView> {
                         child: FilledButton.icon(
                           onPressed: () {
                             final summary =
-                                widget.viewModel.generateTextSummary();
+                                widget.viewModel.getTextSummaryDraft() ??
+                                    widget.viewModel.generateTextSummary();
                             Clipboard.setData(ClipboardData(text: summary));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -871,6 +1379,15 @@ class _ReportsViewState extends State<ReportsView> {
                           },
                           icon: const Icon(Icons.copy_outlined, size: 18),
                           label: const Text('📋 Copy OJT Summary'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _openTextSummaryEditor,
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Edit Summary'),
                         ),
                       ),
                     ],
@@ -897,13 +1414,16 @@ class _ReportsViewState extends State<ReportsView> {
   Future<void> _previewPdf({
     required String title,
     required Future<Uint8List> Function() buildBytes,
+    ExportStyle? style,
   }) async {
     if (_isExporting) return;
     setState(() => _isExporting = true);
     try {
-      final format = PdfExportService.resolvePageFormat(
-        widget.viewModel.settings.pagePreset,
-      );
+      final format = style != null
+          ? PdfExportService.resolvePageFormatFromStyle(style)
+          : PdfExportService.resolvePageFormat(
+              widget.viewModel.settings.pagePreset,
+            );
       await Printing.layoutPdf(
         name: title,
         format: format,
