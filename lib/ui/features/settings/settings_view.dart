@@ -11,6 +11,7 @@ import '../../../domain/services/hours_calculator.dart';
 import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/minimal_components.dart';
+import '../../core/widgets/pixel_art_view.dart';
 import '../../core/widgets/release_notes_view.dart';
 import '../../view_models/ojt_view_model.dart';
 
@@ -112,6 +113,12 @@ class _SettingsViewState extends State<SettingsView> {
     widget.viewModel.updateSettings(next);
   }
 
+  void _selectTheme(AppThemePreset preset) {
+    widget.viewModel.updateSettings(
+      widget.viewModel.settings.copyWith(themePreset: preset),
+    );
+  }
+
   @override
   void dispose() {
     _familyCtrl.dispose();
@@ -154,102 +161,17 @@ class _SettingsViewState extends State<SettingsView> {
                     children: <Widget>[
                       const MinimalCardLabel('APPEARANCE'),
                       const SizedBox(height: 14),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          const spacing = 10.0;
-                          final tileWidth =
-                              (constraints.maxWidth - spacing) / 2;
-                          return Wrap(
-                            spacing: spacing,
-                            runSpacing: spacing,
-                            children: AppThemePreset.values.map((preset) {
-                              final swatch = AppPalette.forPreset(preset);
-                              final selected = settings.themePreset == preset;
-                              return SizedBox(
-                                width: tileWidth,
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => widget.viewModel.updateSettings(
-                                    settings.copyWith(themePreset: preset),
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? p.lightAccent
-                                          : p.surfaceSecondary,
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                        color: selected
-                                            ? p.accentDark
-                                            : p.border,
-                                        width: selected ? 1.8 : 1,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Row(
-                                          children: <Widget>[
-                                            _SwatchCircle(
-                                              color: swatch.background,
-                                              borderColor: swatch.border,
-                                            ),
-                                            const SizedBox(width: 5),
-                                            _SwatchCircle(
-                                              color: swatch.goalCardBg,
-                                              borderColor: swatch.border,
-                                            ),
-                                            const SizedBox(width: 5),
-                                            _SwatchCircle(
-                                              color: swatch.accent,
-                                              borderColor: swatch.border,
-                                            ),
-                                            const Spacer(),
-                                            if (selected)
-                                              Container(
-                                                width: 8,
-                                                height: 8,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: p.accentDark,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Text(
-                                          preset.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontFamily: 'PlusJakartaSans',
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: p.primaryText,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          preset.subtitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontFamily: 'PlusJakartaSans',
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w500,
-                                            color: p.textSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          );
-                        },
+                      _ThemeGrid(
+                        presets: AppThemePreset.values
+                            .where((preset) => !preset.isCharm)
+                            .toList(),
+                        selected: settings.themePreset,
+                        onSelected: _selectTheme,
+                      ),
+                      const SizedBox(height: 10),
+                      _MoreThemes(
+                        selected: settings.themePreset,
+                        onSelected: _selectTheme,
                       ),
                     ],
                   ),
@@ -1607,6 +1529,273 @@ class _SettingsViewState extends State<SettingsView> {
         );
       }
     }
+  }
+}
+
+/// Two-column grid of theme choices.
+class _ThemeGrid extends StatelessWidget {
+  const _ThemeGrid({
+    required this.presets,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<AppThemePreset> presets;
+  final AppThemePreset selected;
+  final ValueChanged<AppThemePreset> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 10.0;
+        final tileWidth = (constraints.maxWidth - spacing) / 2;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: presets.map((preset) {
+            return SizedBox(
+              width: tileWidth,
+              child: _ThemeTile(
+                preset: preset,
+                selected: preset == selected,
+                onTap: () => onSelected(preset),
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _ThemeTile extends StatelessWidget {
+  const _ThemeTile({
+    required this.preset,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppThemePreset preset;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final swatch = AppPalette.forPreset(preset);
+    final charm = swatch.charm;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? p.lightAccent : p.surfaceSecondary,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected ? p.accentDark : p.border,
+            width: selected ? 1.8 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                _SwatchCircle(
+                  color: swatch.background,
+                  borderColor: swatch.border,
+                ),
+                const SizedBox(width: 5),
+                _SwatchCircle(
+                  color: swatch.goalCardBg,
+                  borderColor: swatch.border,
+                ),
+                const SizedBox(width: 5),
+                _SwatchCircle(
+                  color: swatch.accent,
+                  borderColor: swatch.border,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (charm != null)
+                            PixelArtView(charm.badge, height: 14),
+                          if (charm != null && selected)
+                            const SizedBox(width: 6),
+                          if (selected)
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: p.accentDark,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              preset.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: p.primaryText,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              preset.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The charm themes, folded away until the row is tapped.
+class _MoreThemes extends StatefulWidget {
+  const _MoreThemes({required this.selected, required this.onSelected});
+
+  final AppThemePreset selected;
+  final ValueChanged<AppThemePreset> onSelected;
+
+  @override
+  State<_MoreThemes> createState() => _MoreThemesState();
+}
+
+class _MoreThemesState extends State<_MoreThemes> {
+  static final List<AppThemePreset> _presets =
+      AppThemePreset.values.where((preset) => preset.isCharm).toList();
+
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final inUse = widget.selected.isCharm;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Semantics(
+          button: true,
+          expanded: _expanded,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: inUse ? p.lightAccent : p.surfaceSecondary,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: inUse ? p.accentDark : p.border,
+                  width: inUse ? 1.8 : 1,
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'More themes',
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: p.primaryText,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          inUse
+                              ? 'Using ${widget.selected.label}'
+                              : '${_presets.length} with their own cat and icon',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !_expanded
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _ThemeGrid(
+                        presets: _presets,
+                        selected: widget.selected,
+                        onSelected: widget.onSelected,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'The app icon changes after you leave the app.',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ],
+    );
   }
 }
 

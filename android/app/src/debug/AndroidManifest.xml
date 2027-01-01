@@ -4,4 +4,17 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <application>
+        <!-- `flutter run` only looks for a launcher entry on a real activity, not
+             on an alias. The data line keeps phones from showing it as a second
+             app icon. -->
+        <activity android:name=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <data android:scheme="ojtracker-flutter-run"/>
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

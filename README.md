@@ -4,9 +4,9 @@ Offline-first Flutter Android app for tracking OJT attendance, overtime targets,
 
 ## Download & Install (Android)
 
-Download the latest signed APK from [**GitHub Releases**](https://github.com/schrazen/ojTracker-PLP/releases/latest) (`ojTracker-v1.5.0.apk`):
+Download the latest signed APK from [**GitHub Releases**](https://github.com/schrazen/ojTracker-PLP/releases/latest) (`ojTracker-v1.6.0.apk`):
 
-1. Download `ojTracker-v1.5.0.apk` on your Android phone.
+1. Download `ojTracker-v1.6.0.apk` on your Android phone.
 2. Open the downloaded file and allow **Install unknown apps** for your browser or file manager if prompted.
 3. If Google Play Protect prompts with *"Unrecognized developer"*, tap **More details -> Install anyway**.
 4. Upgrading over an existing release install keeps all your logged hours, progress reports, and settings intact. You can check for newer releases directly in **Settings -> App & Updates -> Check for Updates**.
@@ -22,6 +22,7 @@ Download the latest signed APK from [**GitHub Releases**](https://github.com/sch
 - **Offline Shift Notifications & Pinned On-Duty Status**: Customizable local reminders (`One-time` or `Pre-reminder + Exact time`), optional **Strict Exact-Time Reminders**, and a quiet ongoing **On Duty** chronometer notification while clocked in.
 - **In-App Check for Updates**: On-demand release checker against `schrazen/ojTracker-PLP` GitHub Releases with formatted Markdown release notes (`ReleaseNotesView`), APK size, and one-tap download link.
 - **Minimalist Themes**: 6 curated neutral light and dark themes (Sage & Cream, Slate & Mist, Warm Stone, Monochrome Ink, Charcoal Sage, Espresso Clay) with `PlusJakartaSans` typography and adaptive status bar icons.
+- **More Themes**: 8 optional charm themes (Lily Pond, Ink & Lemon, Plum Moon, Sakura, Soft Cloud, Honey, Cherry, Starlight), folded under **More themes** in Settings. Each has its own loading cat, a small badge beside the app name, and a matching app icon (Android 8 and newer) that changes after you leave the app.
 
 ## Development & Release Build
 

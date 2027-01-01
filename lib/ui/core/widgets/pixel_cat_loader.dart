@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/theme_charm.dart';
+import 'pixel_art_view.dart';
 
 /// 29x30 1-bit pixel-art walking cat loader matching ojTracker's pixel-cat icon.
 class PixelCatLoader extends StatefulWidget {
@@ -219,7 +221,7 @@ class _PixelCatLoaderState extends State<PixelCatLoader> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final body = widget.bodyColor ?? p.primaryText;
+    final body = widget.bodyColor ?? p.charm?.catColor ?? p.primaryText;
     final eye = widget.eyeColor ?? p.background;
 
     return Semantics(
@@ -233,6 +235,7 @@ class _PixelCatLoaderState extends State<PixelCatLoader> {
             bodyColor: body,
             eyeColor: eye,
             isBlinking: _isBlinking,
+            hat: p.charm?.catHat,
           ),
         ),
       ),
@@ -246,12 +249,20 @@ class _PixelCatPainter extends CustomPainter {
     required this.bodyColor,
     required this.eyeColor,
     required this.isBlinking,
+    this.hat,
   });
 
   final List<String> frame;
   final Color bodyColor;
   final Color eyeColor;
   final bool isBlinking;
+  final PixelArt? hat;
+
+  /// Middle column between the cat's ears.
+  static const int _hatCenterColumn = 19;
+
+  /// The eyes start this many rows below the top of the head.
+  static const int _eyeRowsBelowHeadTop = 4;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -296,6 +307,18 @@ class _PixelCatPainter extends CustomPainter {
         x += run;
       }
     }
+
+    final hat = this.hat;
+    if (hat == null) return;
+    final headTop =
+        frame.indexWhere((row) => row.contains('E')) - _eyeRowsBelowHeadTop;
+    paintPixelArt(
+      canvas,
+      hat,
+      cell: Size(cellW, cellH),
+      column: _hatCenterColumn - hat.width ~/ 2,
+      row: headTop - hat.height,
+    );
   }
 
   @override
@@ -303,7 +326,8 @@ class _PixelCatPainter extends CustomPainter {
     return oldDelegate.frame != frame ||
         oldDelegate.bodyColor != bodyColor ||
         oldDelegate.eyeColor != eyeColor ||
-        oldDelegate.isBlinking != isBlinking;
+        oldDelegate.isBlinking != isBlinking ||
+        oldDelegate.hat != hat;
   }
 }
 

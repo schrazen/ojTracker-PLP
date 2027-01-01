@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_theme_lily_pond_background">#CFE5C3</color>
+    <color name="ic_theme_ink_lemon_background">#F2C32E</color>
+    <color name="ic_theme_plum_moon_background">#1B1820</color>
+    <color name="ic_theme_sakura_background">#F9CFDB</color>
+    <color name="ic_theme_soft_cloud_background">#BFDDF2</color>
+    <color name="ic_theme_honey_background">#F8DC94</color>
+    <color name="ic_theme_cherry_background">#F7D2D3</color>
+    <color name="ic_theme_starlight_background">#D9D2F3</color>
+</resources>

@@ -606,7 +606,6 @@ void main() {
     // 3. Settings: Ongoing On Duty Notification toggle + Paste Backup JSON restore
     await tester.tap(find.text('Settings'));
     await tester.pump();
-    expect(find.text('Ongoing "On Duty" Notification'), findsOneWidget);
 
     final settingsScroll = find
         .descendant(
@@ -616,6 +615,12 @@ void main() {
           ),
         )
         .first;
+    await tester.scrollUntilVisible(
+      find.text('Ongoing "On Duty" Notification'),
+      100,
+      scrollable: settingsScroll,
+    );
+    expect(find.text('Ongoing "On Duty" Notification'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('BACKUP & RESTORE'),
       250,

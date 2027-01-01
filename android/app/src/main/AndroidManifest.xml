@@ -9,7 +9,7 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
-            android:name=".MainActivity"
+            android:name=".OjtActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
@@ -25,11 +25,118 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+        </activity>
+        <!-- One launcher entry per app icon. OjtActivity.applyAppIcon keeps exactly
+             one of them enabled. The first keeps the name MainActivity so home
+             screen shortcuts made before v1.6.0 still work. -->
+        <activity-alias
+            android:name=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeLilyPond"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_lily_pond"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeInkLemon"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_ink_lemon"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemePlumMoon"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_plum_moon"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeSakura"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_sakura"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeSoftCloud"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_soft_cloud"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeHoney"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_honey"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeCherry"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_cherry"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ThemeStarlight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_theme_starlight"
+            android:label="ojTracker"
+            android:targetActivity=".OjtActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

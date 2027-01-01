@@ -11,6 +11,7 @@ import '../../../domain/services/ph_holiday_calendar.dart';
 import '../../../domain/services/time_guard_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/minimal_components.dart';
+import '../../core/widgets/pixel_art_view.dart';
 import '../../view_models/ojt_view_model.dart';
 import '../attendance/attendance_editor_sheet.dart';
 
@@ -543,6 +544,10 @@ class _TodayViewState extends State<TodayView> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
+                if (p.charm != null) ...<Widget>[
+                  PixelArtView(p.charm!.badge, height: 20),
+                  const SizedBox(width: 9),
+                ],
                 Expanded(
                   child: Text(
                     'ojTracker',

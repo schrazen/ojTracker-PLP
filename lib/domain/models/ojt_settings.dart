@@ -99,14 +99,23 @@ enum NotificationMode {
   }
 }
 
-/// Curated minimalist color theme presets (neutral + single muted accent).
+/// Curated minimalist color theme presets: six classic ones, then the charm
+/// themes, which also bring their own loading cat and app icon.
 enum AppThemePreset {
   sageCream,
   slateMist,
   warmStone,
   monochromeInk,
   charcoalSageDark,
-  espressoClayDark;
+  espressoClayDark,
+  lilyPond,
+  inkLemon,
+  plumMoon,
+  sakura,
+  softCloud,
+  honey,
+  cherry,
+  starlight;
 
   String get label {
     switch (this) {
@@ -122,6 +131,22 @@ enum AppThemePreset {
         return 'Charcoal Sage';
       case AppThemePreset.espressoClayDark:
         return 'Espresso Clay';
+      case AppThemePreset.lilyPond:
+        return 'Lily Pond';
+      case AppThemePreset.inkLemon:
+        return 'Ink & Lemon';
+      case AppThemePreset.plumMoon:
+        return 'Plum Moon';
+      case AppThemePreset.sakura:
+        return 'Sakura';
+      case AppThemePreset.softCloud:
+        return 'Soft Cloud';
+      case AppThemePreset.honey:
+        return 'Honey';
+      case AppThemePreset.cherry:
+        return 'Cherry';
+      case AppThemePreset.starlight:
+        return 'Starlight';
     }
   }
 
@@ -139,12 +164,32 @@ enum AppThemePreset {
         return 'Dark • Night sage';
       case AppThemePreset.espressoClayDark:
         return 'Dark • Warm clay';
+      case AppThemePreset.lilyPond:
+        return 'Light • Leaf green';
+      case AppThemePreset.inkLemon:
+        return 'Light • Ink and yellow';
+      case AppThemePreset.plumMoon:
+        return 'Dark • Plum and lilac';
+      case AppThemePreset.sakura:
+        return 'Light • Soft pink';
+      case AppThemePreset.softCloud:
+        return 'Light • Sky blue';
+      case AppThemePreset.honey:
+        return 'Light • Warm amber';
+      case AppThemePreset.cherry:
+        return 'Light • Cherry red';
+      case AppThemePreset.starlight:
+        return 'Light • Dreamy lilac';
     }
   }
 
   bool get isDark =>
       this == AppThemePreset.charcoalSageDark ||
-      this == AppThemePreset.espressoClayDark;
+      this == AppThemePreset.espressoClayDark ||
+      this == AppThemePreset.plumMoon;
+
+  /// Whether this theme has its own loading cat and app icon.
+  bool get isCharm => index >= AppThemePreset.lilyPond.index;
 
   static AppThemePreset fromStorage(String? value) {
     return AppThemePreset.values.firstWhere(

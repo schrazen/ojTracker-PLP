@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../data/services/app_icon_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/pixel_cat_loader.dart';
 import '../../view_models/ojt_view_model.dart';
@@ -26,7 +27,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   DateTime? _pendingProgressDate;
   late bool _splashHoldActive;
@@ -35,6 +36,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _splashHoldActive = widget.minSplashDuration > Duration.zero;
     if (_splashHoldActive) {
       _splashTimer = Timer(widget.minSplashDuration, () {
@@ -47,8 +49,18 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _splashTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused || widget.viewModel.isLoading) return;
+    // An open sheet, dialog, or editor may hold unsaved text, and Android may
+    // close the app when its icon changes. Wait for a later exit instead.
+    if (Navigator.of(context).canPop()) return;
+    const AppIconService().apply(widget.viewModel.settings.themePreset);
   }
 
   static const List<_NavTabSpec> _tabs = <_NavTabSpec>[

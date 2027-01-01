@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../domain/models/ojt_settings.dart';
+import 'theme_charm.dart';
 
-/// Semantic color palette for all minimalist themes (neutral + single muted accent).
+/// Semantic color palette for all minimalist themes (neutral + single accent).
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({
@@ -27,6 +28,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.goalCardTrack,
     required this.goalCardDivider,
     required this.goalCardAccent,
+    this.charm,
   });
 
   final Brightness brightness;
@@ -49,6 +51,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color goalCardTrack;
   final Color goalCardDivider;
   final Color goalCardAccent;
+
+  /// Small pixel-art extras. Null for the classic themes.
+  final ThemeCharm? charm;
 
   static AppPalette forPreset(AppThemePreset preset) {
     switch (preset) {
@@ -190,6 +195,198 @@ class AppPalette extends ThemeExtension<AppPalette> {
           goalCardDivider: Color(0x14FFFFFF),
           goalCardAccent: Color(0xFFB8A18B),
         );
+      case AppThemePreset.lilyPond:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFF9FBF5),
+          surfaceSecondary: Color(0xFFEFF4E8),
+          lightAccent: Color(0xFFE3ECD9),
+          border: Color(0xFFD3DFC6),
+          primaryText: Color(0xFF22332A),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFF437D43),
+          onAccent: Color(0xFFFFFFFF),
+          accentDark: Color(0xFF2F6133),
+          accentShadow: Color(0x33437D43),
+          textSecondary: Color(0xFF506152),
+          textTertiary: Color(0xFF66766A),
+          goalCardBg: Color(0xFF24402C),
+          goalCardBorder: Color(0xFF24402C),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFB4C9B6),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFF4A9AE),
+          charm: ThemeCharm.lilyPond,
+        );
+      case AppThemePreset.inkLemon:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFFAFAF8),
+          surfaceSecondary: Color(0xFFF2F2EE),
+          lightAccent: Color(0xFFE8E8E2),
+          border: Color(0xFFDADAD2),
+          primaryText: Color(0xFF1E1E20),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFFF2C32E),
+          onAccent: Color(0xFF1E1E20),
+          accentDark: Color(0xFF735600),
+          accentShadow: Color(0x33F2C32E),
+          textSecondary: Color(0xFF56565A),
+          textTertiary: Color(0xFF6E6E72),
+          goalCardBg: Color(0xFF1E1E20),
+          goalCardBorder: Color(0xFF1E1E20),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFB8B8B4),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFF2C32E),
+          charm: ThemeCharm.inkLemon,
+        );
+      case AppThemePreset.plumMoon:
+        return const AppPalette(
+          brightness: Brightness.dark,
+          background: Color(0xFF1B1820),
+          surfaceSecondary: Color(0xFF25212C),
+          lightAccent: Color(0xFF302A39),
+          border: Color(0xFF40384C),
+          primaryText: Color(0xFFF4F0F7),
+          onPrimaryPill: Color(0xFF1B1820),
+          accent: Color(0xFFB99CE0),
+          onAccent: Color(0xFF1B1523),
+          accentDark: Color(0xFFD2BDF0),
+          accentShadow: Color(0x33B99CE0),
+          textSecondary: Color(0xFFB3A9BF),
+          textTertiary: Color(0xFF9388A0),
+          goalCardBg: Color(0xFF131017),
+          goalCardBorder: Color(0xFF40384C),
+          goalCardText: Color(0xFFF4F0F7),
+          goalCardMuted: Color(0xFFB3A9BF),
+          goalCardTrack: Color(0x22F4F0F7),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFF08DB5),
+          charm: ThemeCharm.plumMoon,
+        );
+      case AppThemePreset.sakura:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFFFFAFB),
+          surfaceSecondary: Color(0xFFFBF0F3),
+          lightAccent: Color(0xFFF6E4E9),
+          border: Color(0xFFEDD3DB),
+          primaryText: Color(0xFF40303A),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFFBF4F78),
+          onAccent: Color(0xFFFFFFFF),
+          accentDark: Color(0xFF99395D),
+          accentShadow: Color(0x33BF4F78),
+          textSecondary: Color(0xFF6C5762),
+          textTertiary: Color(0xFF806B76),
+          goalCardBg: Color(0xFF5A3145),
+          goalCardBorder: Color(0xFF5A3145),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFDDBFCB),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFF9B7CB),
+          charm: ThemeCharm.sakura,
+        );
+      case AppThemePreset.softCloud:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFF9FBFE),
+          surfaceSecondary: Color(0xFFEEF4FA),
+          lightAccent: Color(0xFFE1ECF6),
+          border: Color(0xFFCFDEEC),
+          primaryText: Color(0xFF25374A),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFF3A77A6),
+          onAccent: Color(0xFFFFFFFF),
+          accentDark: Color(0xFF2A5C85),
+          accentShadow: Color(0x333A77A6),
+          textSecondary: Color(0xFF52667A),
+          textTertiary: Color(0xFF5F7285),
+          goalCardBg: Color(0xFF28455F),
+          goalCardBorder: Color(0xFF28455F),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFB3C8DA),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFA5D8F5),
+          charm: ThemeCharm.softCloud,
+        );
+      case AppThemePreset.honey:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFFFFCF4),
+          surfaceSecondary: Color(0xFFF9F2E0),
+          lightAccent: Color(0xFFF2E7CB),
+          border: Color(0xFFE4D6B4),
+          primaryText: Color(0xFF3D2F22),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFF8A5B36),
+          onAccent: Color(0xFFFFFFFF),
+          accentDark: Color(0xFF6B4425),
+          accentShadow: Color(0x338A5B36),
+          textSecondary: Color(0xFF665645),
+          textTertiary: Color(0xFF7B6B59),
+          goalCardBg: Color(0xFF4A3424),
+          goalCardBorder: Color(0xFF4A3424),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFD3C2AB),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFF5CF6A),
+          charm: ThemeCharm.honey,
+        );
+      case AppThemePreset.cherry:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFFFFBFA),
+          surfaceSecondary: Color(0xFFF8F1F0),
+          lightAccent: Color(0xFFF1E5E4),
+          border: Color(0xFFE4D4D2),
+          primaryText: Color(0xFF33282A),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFFC6343F),
+          onAccent: Color(0xFFFFFFFF),
+          accentDark: Color(0xFFA12630),
+          accentShadow: Color(0x33C6343F),
+          textSecondary: Color(0xFF655658),
+          textTertiary: Color(0xFF7B6B6D),
+          goalCardBg: Color(0xFF33282A),
+          goalCardBorder: Color(0xFF33282A),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFC9B8BA),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFA9CF8F),
+          charm: ThemeCharm.cherry,
+        );
+      case AppThemePreset.starlight:
+        return const AppPalette(
+          brightness: Brightness.light,
+          background: Color(0xFFFBFAFE),
+          surfaceSecondary: Color(0xFFF3F1FA),
+          lightAccent: Color(0xFFE9E5F5),
+          border: Color(0xFFD9D4EA),
+          primaryText: Color(0xFF322F45),
+          onPrimaryPill: Color(0xFFFFFFFF),
+          accent: Color(0xFF7265B3),
+          onAccent: Color(0xFFFFFFFF),
+          accentDark: Color(0xFF564A94),
+          accentShadow: Color(0x337265B3),
+          textSecondary: Color(0xFF5E5A74),
+          textTertiary: Color(0xFF736F89),
+          goalCardBg: Color(0xFF38335A),
+          goalCardBorder: Color(0xFF38335A),
+          goalCardText: Color(0xFFFFFFFF),
+          goalCardMuted: Color(0xFFC3BFDA),
+          goalCardTrack: Color(0x22FFFFFF),
+          goalCardDivider: Color(0x1AFFFFFF),
+          goalCardAccent: Color(0xFFF7C6DC),
+          charm: ThemeCharm.starlight,
+        );
     }
   }
 
@@ -215,6 +412,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? goalCardTrack,
     Color? goalCardDivider,
     Color? goalCardAccent,
+    ThemeCharm? charm,
   }) {
     return AppPalette(
       brightness: brightness ?? this.brightness,
@@ -237,6 +435,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       goalCardTrack: goalCardTrack ?? this.goalCardTrack,
       goalCardDivider: goalCardDivider ?? this.goalCardDivider,
       goalCardAccent: goalCardAccent ?? this.goalCardAccent,
+      charm: charm ?? this.charm,
     );
   }
 
@@ -265,6 +464,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
       goalCardTrack: Color.lerp(goalCardTrack, other.goalCardTrack, t)!,
       goalCardDivider: Color.lerp(goalCardDivider, other.goalCardDivider, t)!,
       goalCardAccent: Color.lerp(goalCardAccent, other.goalCardAccent, t)!,
+      charm: t < 0.5 ? charm : other.charm,
     );
   }
 }
@@ -538,6 +738,8 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: p.primaryText,
+          // Charm accents can be pale, so thin icons use the darker shade.
+          iconColor: p.charm == null ? p.accent : p.accentDark,
           backgroundColor: p.background,
           disabledForegroundColor: p.textTertiary,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
