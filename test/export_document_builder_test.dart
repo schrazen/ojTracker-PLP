@@ -181,5 +181,67 @@ void main() {
       expect(blank.sheetTabLabel, 'Extra Week');
       expect(blank.progressRows, isNotEmpty);
     });
+
+    test('a saved template keeps added, renamed, removed, and reordered lines', () {
+      final pair = WeekOrganizer.buildTwoWeekPair(1, baseSettings);
+      ExportDocument build(OjtSettings settings) =>
+          ExportDocumentBuilder.buildDailyAttendanceDocument(
+            settings: settings,
+            pair: pair,
+            attendanceMap: const <String, AttendanceEntry>{},
+          );
+
+      final document = build(baseSettings);
+      final sheet = document.sheets.first;
+      ExportMetadataField line(String id) =>
+          sheet.metadataFields.firstWhere((e) => e.id == id);
+      final edited = document.copyWith(
+        sheets: <ExportSheet>[
+          sheet.copyWith(
+            metadataFields: <ExportMetadataField>[
+              line('period'),
+              const ExportMetadataField(
+                id: 'shift',
+                label: 'Shift:',
+                value: 'Morning',
+              ),
+              line('partner').copyWith(label: 'Company:'),
+            ],
+          ),
+        ],
+      );
+      final template = ExportTemplate.fromMap(
+        edited
+            .extractTemplate(
+              existing: const ExportTemplate(
+                customProgressTitle: 'KEEP THIS',
+                extraMetadataFields: <ExportMetadataField>[
+                  ExportMetadataField(
+                    id: 'shift',
+                    label: 'Shift:',
+                    value: 'Old value',
+                  ),
+                ],
+              ),
+            )
+            .toMap(),
+      );
+      expect(template.customProgressTitle, 'KEEP THIS');
+
+      // Built-in lines still follow the settings; the rest stay as typed.
+      final next = build(
+        baseSettings.copyWith(
+          exportTemplate: template,
+          trainingPartner: 'New Partner',
+        ),
+      ).sheets.first.metadataFields;
+      expect(
+        next.map((e) => e.label),
+        <String>[line('period').label, 'Shift:', 'Company:'],
+      );
+      expect(next[0].value, line('period').value);
+      expect(next[1].value, 'Morning');
+      expect(next[2].value, 'New Partner');
+    });
   });
 }

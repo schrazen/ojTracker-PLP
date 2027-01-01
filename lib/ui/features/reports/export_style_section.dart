@@ -123,10 +123,11 @@ class ExportStyleSection extends StatelessWidget {
       isExpanded: true,
       dropdownColor: p.background,
       iconEnabledColor: p.primaryText,
-      style: const TextStyle(
+      style: TextStyle(
         fontFamily: 'PlusJakartaSans',
         fontSize: 13,
         fontWeight: FontWeight.w500,
+        color: p.primaryText,
       ),
       decoration: InputDecoration(
         labelText: 'Page Size',
@@ -172,10 +173,11 @@ class ExportStyleSection extends StatelessWidget {
       isExpanded: true,
       dropdownColor: p.background,
       iconEnabledColor: p.primaryText,
-      style: const TextStyle(
+      style: TextStyle(
         fontFamily: 'PlusJakartaSans',
         fontSize: 13,
         fontWeight: FontWeight.w500,
+        color: p.primaryText,
       ),
       decoration: InputDecoration(
         labelText: 'Header Style',

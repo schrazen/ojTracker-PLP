@@ -10,11 +10,16 @@ import '../../domain/models/holiday_entry.dart';
 import '../../domain/models/ojt_settings.dart';
 import '../../domain/models/weekly_progress_entry.dart';
 import '../../domain/services/export_document_builder.dart';
+import '../../domain/services/export_list_text.dart';
 import '../../domain/services/week_organizer.dart';
 import 'simple_zip_encoder.dart';
 
 /// Generates fully editable Microsoft Word (`.docx`) OpenXML documents from
 /// any [ExportDocument] with zero external dependencies.
+///
+/// The output mirrors [PdfExportService]'s layout. All formatting lives in named
+/// Word styles, lists are real Word lists, and every sheet is its own section
+/// with its own header, so the file stays easy to edit in Word or Google Docs.
 class DocxExportService {
   const DocxExportService();
 
@@ -83,6 +88,42 @@ class DocxExportService {
     return (width: width, height: height);
   }
 
+  /// Reads pixel `(width, height)` from a JPEG's start-of-frame marker, or null
+  /// if [bytes] is not a readable JPEG.
+  static ({int width, int height})? readJpegDimensions(Uint8List bytes) {
+    if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
+    var offset = 2;
+    while (offset + 9 < bytes.length) {
+      if (bytes[offset] != 0xFF) return null;
+      final marker = bytes[offset + 1];
+      if (marker == 0xFF) {
+        offset += 1;
+        continue;
+      }
+      // Standalone markers carry no length.
+      if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) {
+        offset += 2;
+        continue;
+      }
+      if (marker == 0xD9 || marker == 0xDA) return null;
+      final isStartOfFrame = marker >= 0xC0 &&
+          marker <= 0xCF &&
+          marker != 0xC4 &&
+          marker != 0xC8 &&
+          marker != 0xCC;
+      if (isStartOfFrame) {
+        final height = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        final width = (bytes[offset + 7] << 8) | bytes[offset + 8];
+        if (width == 0 || height == 0) return null;
+        return (width: width, height: height);
+      }
+      final length = (bytes[offset + 2] << 8) | bytes[offset + 3];
+      if (length < 2) return null;
+      offset += 2 + length;
+    }
+    return null;
+  }
+
   /// Renders any customized or auto-generated [ExportDocument] into `.docx` bytes.
   Future<Uint8List> buildDocxFromDocument({
     required ExportDocument document,
@@ -102,141 +143,126 @@ class DocxExportService {
 
     final style = document.style;
     final page = _pageSizeTwips(style.pagePreset);
-    final leftMargin = _marginTwips(style.horizontalMarginInches, 1.0);
-    final rightMargin = _marginTwips(style.horizontalMarginInches, 1.0);
-    final topMargin = _marginTwips(style.verticalMarginInches, 0.45);
-    final bottomMargin = _marginTwips(style.verticalMarginInches, 0.45);
+    final sideMargin = _marginTwips(style.horizontalMarginInches, 1.0);
+    final edgeMargin = _marginTwips(style.verticalMarginInches, 0.45);
     final contentWidth =
-        (page.width - leftMargin - rightMargin).clamp(1440, page.width).toInt();
+        (page.width - sideMargin * 2).clamp(1440, page.width).toInt();
+
+    final headers = _HeaderParts();
+    final hasHeader = style.headerStyle != ExportHeaderStyle.none;
+
+    String sectionXml(ExportSheet? sheet) {
+      final reference = hasHeader
+          ? headers.referenceFor(
+              _buildHeader(
+                style: style,
+                settings: settings,
+                sheet: sheet,
+                leftLogo: _HeaderImage.tryRead('left_logo', assets.leftBytes),
+                rightLogo:
+                    _HeaderImage.tryRead('right_logo', assets.rightBytes),
+                banner: _HeaderImage.tryRead(
+                  'header_banner',
+                  assets.headerBannerBytes,
+                ),
+                contentWidth: contentWidth,
+              ),
+            )
+          : '';
+      return '<w:sectPr>'
+          '$reference'
+          '<w:type w:val="nextPage"/>'
+          '<w:pgSz w:w="${page.width}" w:h="${page.height}"/>'
+          '<w:pgMar w:top="$edgeMargin" w:right="$sideMargin" '
+          'w:bottom="$edgeMargin" w:left="$sideMargin" '
+          'w:header="$edgeMargin" w:footer="$edgeMargin" w:gutter="0"/>'
+          '</w:sectPr>';
+    }
 
     final body = StringBuffer();
     for (var i = 0; i < document.sheets.length; i++) {
-      if (i > 0) {
-        body.write('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
-      }
+      final sheet = document.sheets[i];
       body.write(
         _renderSheet(
           document: document,
-          sheet: document.sheets[i],
+          sheet: sheet,
           contentWidth: contentWidth,
         ),
       );
+      // Word requires a paragraph after a table, and a section's settings live
+      // in its last paragraph; the final section's settings close the body.
+      final isLast = i == document.sheets.length - 1;
+      body.write(_gap(1, sectionXml: isLast ? null : sectionXml(sheet)));
     }
-    if (document.sheets.isEmpty) {
-      body.write('<w:p/>');
-    }
+    if (document.sheets.isEmpty) body.write('<w:p/>');
+    body.write(
+      sectionXml(document.sheets.isEmpty ? null : document.sheets.last),
+    );
 
-    final hasHeader = style.headerStyle != ExportHeaderStyle.none;
-    final headerReference =
-        hasHeader ? '<w:headerReference w:type="default" r:id="rIdHeader"/>' : '';
-    final sectPr = '<w:sectPr>'
-        '$headerReference'
-        '<w:pgSz w:w="${page.width}" w:h="${page.height}"/>'
-        '<w:pgMar w:top="$topMargin" w:right="$rightMargin" '
-        'w:bottom="$bottomMargin" w:left="$leftMargin" '
-        'w:header="720" w:footer="720" w:gutter="0"/>'
-        '</w:sectPr>';
     final documentXml = '$_xmlDeclaration\n'
         '<w:document xmlns:w="$_wNs" xmlns:r="$_rNs">'
-        '<w:body>$body$sectPr</w:body>'
+        '<w:body>$body</w:body>'
         '</w:document>';
 
-    final documentRelationships = StringBuffer()
-      ..write(
-        '<Relationship Id="rIdStyles" '
-        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
-        'Target="styles.xml"/>',
-      );
-    if (hasHeader) {
-      documentRelationships.write(
-        '<Relationship Id="rIdHeader" '
-        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
-        'Target="header1.xml"/>',
-      );
-    }
+    const officeRels =
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const wordTypes =
+        'application/vnd.openxmlformats-officedocument.wordprocessingml';
     final documentRelsXml = '$_xmlDeclaration\n'
         '<Relationships xmlns="$_packageRelsNs">'
-        '$documentRelationships'
+        '<Relationship Id="rIdStyles" Type="$officeRels/styles" Target="styles.xml"/>'
+        '<Relationship Id="rIdNumbering" Type="$officeRels/numbering" Target="numbering.xml"/>'
+        '<Relationship Id="rIdSettings" Type="$officeRels/settings" Target="settings.xml"/>'
+        '${headers.documentRelationships(officeRels)}'
         '</Relationships>';
 
-    final contentTypes = StringBuffer()
-      ..write('$_xmlDeclaration\n')
-      ..write('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">')
-      ..write(
-        '<Default Extension="rels" '
-        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
-      )
-      ..write('<Default Extension="xml" ContentType="application/xml"/>')
-      ..write('<Default Extension="png" ContentType="image/png"/>')
-      ..write(
-        '<Override PartName="/word/document.xml" '
-        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>',
-      )
-      ..write(
-        '<Override PartName="/word/styles.xml" '
-        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>',
-      );
-    if (hasHeader) {
-      contentTypes.write(
-        '<Override PartName="/word/header1.xml" '
-        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>',
-      );
-    }
-    contentTypes.write('</Types>');
+    final contentTypesXml = '$_xmlDeclaration\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="png" ContentType="image/png"/>'
+        '<Default Extension="jpg" ContentType="image/jpeg"/>'
+        '<Override PartName="/word/document.xml" ContentType="$wordTypes.document.main+xml"/>'
+        '<Override PartName="/word/styles.xml" ContentType="$wordTypes.styles+xml"/>'
+        '<Override PartName="/word/numbering.xml" ContentType="$wordTypes.numbering+xml"/>'
+        '<Override PartName="/word/settings.xml" ContentType="$wordTypes.settings+xml"/>'
+        '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+        '${headers.contentTypes(wordTypes)}'
+        '</Types>';
 
     final rootRelsXml = '$_xmlDeclaration\n'
         '<Relationships xmlns="$_packageRelsNs">'
-        '<Relationship Id="rId1" '
-        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
-        'Target="word/document.xml"/>'
+        '<Relationship Id="rId1" Type="$officeRels/officeDocument" Target="word/document.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
         '</Relationships>';
 
-    final entries = <SimpleZipEntry>[
-      SimpleZipEntry(
-        name: '[Content_Types].xml',
-        bytes: _utf8Bytes(contentTypes.toString()),
-      ),
-      SimpleZipEntry(name: '_rels/.rels', bytes: _utf8Bytes(rootRelsXml)),
-      SimpleZipEntry(
-        name: 'word/document.xml',
-        bytes: _utf8Bytes(documentXml),
-      ),
-      SimpleZipEntry(
-        name: 'word/_rels/document.xml.rels',
-        bytes: _utf8Bytes(documentRelsXml),
-      ),
-      SimpleZipEntry(
-        name: 'word/styles.xml',
-        bytes: _utf8Bytes(_buildStylesXml(style)),
-      ),
-    ];
+    final title = document.sheets.isEmpty
+        ? document.suggestedFileBaseName
+        : document.sheets.first.documentTitle;
+    final coreXml = '$_xmlDeclaration\n'
+        '<cp:coreProperties '
+        'xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:title>${sanitizeXmlText(title.replaceAll('\n', ' '))}</dc:title>'
+        '</cp:coreProperties>';
 
-    if (hasHeader) {
-      final header = _buildHeaderPart(
-        style: style,
-        settings: settings,
-        sheet: document.sheets.isNotEmpty ? document.sheets.first : null,
-        leftLogoBytes: assets.leftBytes,
-        rightLogoBytes: assets.rightBytes,
-        headerBannerBytes: assets.headerBannerBytes,
-        contentWidth: contentWidth,
-      );
-      entries.add(
-        SimpleZipEntry(
-          name: 'word/header1.xml',
-          bytes: _utf8Bytes(header.xml),
+    return SimpleZipEncoder.encode(<SimpleZipEntry>[
+      _xmlEntry('[Content_Types].xml', contentTypesXml),
+      _xmlEntry('_rels/.rels', rootRelsXml),
+      _xmlEntry('docProps/core.xml', coreXml),
+      _xmlEntry('word/document.xml', documentXml),
+      _xmlEntry('word/_rels/document.xml.rels', documentRelsXml),
+      _xmlEntry(
+        'word/styles.xml',
+        _buildStylesXml(
+          style,
+          isProgress: document.kind == ExportReportKind.weeklyProgress,
         ),
-      );
-      entries.add(
-        SimpleZipEntry(
-          name: 'word/_rels/header1.xml.rels',
-          bytes: _utf8Bytes(header.relsXml),
-        ),
-      );
-      entries.addAll(header.mediaEntries);
-    }
-
-    return SimpleZipEncoder.encode(entries);
+      ),
+      _xmlEntry('word/numbering.xml', _buildNumberingXml()),
+      _xmlEntry('word/settings.xml', _buildSettingsXml()),
+      ...headers.entries(),
+    ]);
   }
 
   Future<Uint8List> buildDailyAttendanceDocx({
@@ -351,7 +377,10 @@ class DocxExportService {
     );
   }
 
-  static Uint8List _utf8Bytes(String value) => Uint8List.fromList(utf8.encode(value));
+  static SimpleZipEntry _xmlEntry(String name, String xml) => SimpleZipEntry(
+        name: name,
+        bytes: Uint8List.fromList(utf8.encode(xml)),
+      );
 
   static Future<Uint8List?> _tryLoadAssetOrFile(
     String? customPath,
@@ -374,11 +403,12 @@ class DocxExportService {
     return null;
   }
 
-  static Future<({
-    Uint8List? leftBytes,
-    Uint8List? rightBytes,
-    Uint8List? headerBannerBytes,
-  })> _loadHeaderAssets({
+  static Future<
+      ({
+        Uint8List? leftBytes,
+        Uint8List? rightBytes,
+        Uint8List? headerBannerBytes,
+      })> _loadHeaderAssets({
     required OjtSettings settings,
     Uint8List? leftLogoBytes,
     Uint8List? rightLogoBytes,
@@ -463,32 +493,115 @@ class DocxExportService {
     return widths;
   }
 
-  static String _buildStylesXml(ExportStyle style) {
-    final bodyFont = switch (style.fontFamily) {
-      ExportFontFamily.classic ||
-      ExportFontFamily.serif =>
-        'Times New Roman',
-      ExportFontFamily.sans => 'Arial',
-      ExportFontFamily.mono => 'Courier New',
+  // ---------------------------------------------------------------------------
+  // Document-wide parts
+  // ---------------------------------------------------------------------------
+
+  /// Named styles mirroring the PDF's fonts and sizes. Changing one in Word
+  /// (for example "OJT Table Text") restyles every matching line at once.
+  static String _buildStylesXml(ExportStyle style, {required bool isProgress}) {
+    final (primary, secondary) = switch (style.fontFamily) {
+      ExportFontFamily.classic => ('Arial', 'Times New Roman'),
+      ExportFontFamily.sans => ('Arial', 'Arial'),
+      ExportFontFamily.serif => ('Times New Roman', 'Times New Roman'),
+      ExportFontFamily.mono => ('Courier New', 'Courier New'),
     };
-    final size = _scaledHalfPoints(10.5, style.fontScale);
+
+    String fonts(String name) =>
+        '<w:rFonts w:ascii="$name" w:hAnsi="$name" w:eastAsia="$name" w:cs="$name"/>';
+    String size(double points) {
+      final value = _scaledHalfPoints(points, style.fontScale);
+      return '<w:sz w:val="$value"/><w:szCs w:val="$value"/>';
+    }
+
+    String paragraphStyle(
+      String id,
+      String name, {
+      String basedOn = 'Normal',
+      String pPr = '',
+      String? font,
+      bool bold = false,
+      double? points,
+    }) {
+      final rPr = '${font == null ? '' : fonts(font)}'
+          '${bold ? '<w:b/><w:bCs/>' : ''}'
+          '${points == null ? '' : size(points)}';
+      return '<w:style w:type="paragraph" w:customStyle="1" w:styleId="$id">'
+          '<w:name w:val="$name"/>'
+          '<w:basedOn w:val="$basedOn"/>'
+          '<w:qFormat/>'
+          '${pPr.isEmpty ? '' : '<w:pPr>$pPr</w:pPr>'}'
+          '${rPr.isEmpty ? '' : '<w:rPr>$rPr</w:rPr>'}'
+          '</w:style>';
+    }
+
+    const centered = '<w:jc w:val="center"/>';
     return '$_xmlDeclaration\n'
         '<w:styles xmlns:w="$_wNs">'
         '<w:docDefaults>'
-        '<w:rPrDefault><w:rPr>'
-        '<w:rFonts w:ascii="$bodyFont" w:hAnsi="$bodyFont" w:cs="$bodyFont"/>'
-        '<w:sz w:val="$size"/><w:szCs w:val="$size"/>'
-        '</w:rPr></w:rPrDefault>'
+        '<w:rPrDefault><w:rPr>${fonts(primary)}${size(10.5)}'
+        '<w:lang w:val="en-US"/></w:rPr></w:rPrDefault>'
         '<w:pPrDefault><w:pPr>'
-        '<w:spacing w:before="0" w:after="40" w:line="240" w:lineRule="auto"/>'
+        '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>'
         '</w:pPr></w:pPrDefault>'
         '</w:docDefaults>'
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
-        '<w:name w:val="Normal"/>'
-        '<w:qFormat/>'
-        '</w:style>'
+        '<w:name w:val="Normal"/><w:qFormat/></w:style>'
+        '<w:style w:type="table" w:default="1" w:styleId="TableNormal">'
+        '<w:name w:val="Normal Table"/><w:uiPriority w:val="99"/>'
+        '<w:semiHidden/><w:unhideWhenUsed/>'
+        '<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar>'
+        '<w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>'
+        '<w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/>'
+        '</w:tblCellMar></w:tblPr></w:style>'
+        '${paragraphStyle('OjtSchoolName', 'OJT School Name', pPr: '<w:spacing w:after="40"/>$centered', bold: true, points: 10.5)}'
+        '${paragraphStyle('OjtSchoolLine', 'OJT School Line', pPr: '<w:spacing w:after="40"/>$centered', points: 9.5)}'
+        '${paragraphStyle('OjtSchoolCollege', 'OJT School College', basedOn: 'OjtSchoolLine', bold: true)}'
+        '${paragraphStyle('OjtTitle', 'OJT Title', pPr: '<w:keepNext/><w:spacing w:after="200"/>$centered<w:outlineLvl w:val="0"/>', bold: true, points: isProgress ? 12.5 : 12)}'
+        '${paragraphStyle('OjtLabel', 'OJT Label', pPr: '<w:spacing w:before="80" w:after="30"/>')}'
+        '${paragraphStyle('OjtLabelStrong', 'OJT Label Strong', basedOn: 'OjtLabel', bold: true)}'
+        '${paragraphStyle('OjtValue', 'OJT Value', basedOn: 'OjtLabel', pPr: centered)}'
+        '${paragraphStyle('OjtTraineeName', 'OJT Trainee Name', basedOn: 'OjtValue', font: secondary, bold: true)}'
+        '${paragraphStyle('OjtCaption', 'OJT Caption', pPr: '<w:spacing w:before="20"/>$centered', points: 8.5)}'
+        '${paragraphStyle('OjtTableHead', 'OJT Table Head', pPr: '<w:keepNext/><w:spacing w:before="80" w:after="80"/>$centered', bold: true)}'
+        '${paragraphStyle('OjtTableText', 'OJT Table Text', font: isProgress ? primary : secondary, points: isProgress ? 9.5 : 10)}'
+        '${paragraphStyle('OjtTableCentered', 'OJT Table Centered', basedOn: 'OjtTableText', pPr: centered)}'
+        '${paragraphStyle('OjtTableList', 'OJT Table List', basedOn: 'OjtTableText', pPr: '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="40"/><w:ind w:left="180" w:hanging="180"/>')}'
+        '${paragraphStyle('OjtTotal', 'OJT Total', basedOn: 'OjtTraineeName')}'
+        '${paragraphStyle('OjtTotalUnit', 'OJT Total Unit', basedOn: 'OjtLabel', pPr: '<w:jc w:val="right"/>', points: 10)}'
+        '${paragraphStyle('OjtSignHeading', 'OJT Sign Heading', pPr: '<w:keepNext/><w:spacing w:after="480"/>')}'
+        '${paragraphStyle('OjtSignName', 'OJT Sign Name', pPr: '<w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="2" w:color="000000"/></w:pBdr>$centered', bold: true, points: 10)}'
+        '${paragraphStyle('OjtSignRole', 'OJT Sign Role', pPr: '<w:keepLines/><w:spacing w:before="60"/>$centered', points: 10)}'
+        '${paragraphStyle('OjtFooterNote', 'OJT Footer Note', pPr: '<w:spacing w:before="280"/>', points: 9)}'
         '</w:styles>';
   }
+
+  static String _buildNumberingXml() => '$_xmlDeclaration\n'
+      '<w:numbering xmlns:w="$_wNs">'
+      '<w:abstractNum w:abstractNumId="0">'
+      '<w:multiLevelType w:val="hybridMultilevel"/>'
+      '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>'
+      '<w:lvlText w:val="${ExportListText.bullet}"/><w:lvlJc w:val="left"/>'
+      '<w:pPr><w:ind w:left="180" w:hanging="180"/></w:pPr></w:lvl>'
+      '</w:abstractNum>'
+      '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+      '</w:numbering>';
+
+  /// Declares the current Word format; without this Word falls back to
+  /// "Compatibility Mode" and disables newer layout and editing features.
+  static String _buildSettingsXml() => '$_xmlDeclaration\n'
+      '<w:settings xmlns:w="$_wNs">'
+      '<w:zoom w:percent="100"/>'
+      '<w:defaultTabStop w:val="720"/>'
+      '<w:compat>'
+      '<w:compatSetting w:name="compatibilityMode" '
+      'w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+      '</w:compat>'
+      '</w:settings>';
+
+  // ---------------------------------------------------------------------------
+  // Sheet body
+  // ---------------------------------------------------------------------------
 
   static String _renderSheet({
     required ExportDocument document,
@@ -496,38 +609,23 @@ class DocxExportService {
     required int contentWidth,
   }) {
     final style = document.style;
-    final isAttendance = document.kind == ExportReportKind.dailyAttendance ||
-        (sheet.attendanceRows.isNotEmpty && sheet.progressRows.isEmpty);
-    final buffer = StringBuffer();
+    final isAttendance = document.kind == ExportReportKind.dailyAttendance;
+    final buffer = StringBuffer()
+      ..write(_paragraph('OjtTitle', sheet.documentTitle));
 
-    buffer.write(
-      _paragraph(
-        runs: _runText(
-          sheet.documentTitle,
-          bold: true,
-          fontSizeHalfPoints: _scaledHalfPoints(12, style.fontScale),
-        ),
-        alignment: 'center',
-        spaceAfterTwips: 140,
-      ),
-    );
-
-    buffer.write(
-      _buildTraineeNameBlock(
-        sheet: sheet,
-        style: style,
-        contentWidth: contentWidth,
-      ),
-    );
-
+    final infoRows = <String>[];
+    final infoGrid = _Grid(contentWidth);
+    final labelWidth = (contentWidth * 0.3526).round();
+    if (style.showTraineeNameBlock) {
+      infoRows.addAll(_traineeRows(sheet, style, infoGrid, labelWidth));
+    }
     for (final field in sheet.metadataFields) {
-      buffer.write(
-        _buildMetadataField(
-          field: field,
-          style: style,
-          contentWidth: contentWidth,
-        ),
-      );
+      infoRows.add(_fieldRow(field, infoGrid, labelWidth));
+    }
+    if (infoRows.isNotEmpty) {
+      buffer
+        ..write(infoGrid.table(infoRows))
+        ..write(_gap(9));
     }
 
     buffer.write(
@@ -539,288 +637,101 @@ class DocxExportService {
       ),
     );
 
-    if (style.showTotalHoursRow && isAttendance) {
-      buffer.write(_buildTotalHoursRow(sheet: sheet, style: style));
+    final hasTotal = style.showTotalHoursRow && isAttendance;
+    if (hasTotal) {
+      buffer
+        ..write(_gap(9))
+        ..write(_totalHoursTable(sheet, style, contentWidth));
     }
-
     if (style.showSignatures && sheet.signatories.isNotEmpty) {
-      buffer.write(
-        _buildSignatoryGrid(
-          sheet: sheet,
-          style: style,
-          contentWidth: contentWidth,
-        ),
-      );
+      buffer
+        ..write(_gap(hasTotal ? 20 : 22))
+        ..write(_signatureTable(sheet.signatories, contentWidth));
     }
-
     if (sheet.footerNote.trim().isNotEmpty) {
-      buffer.write(
-        _paragraph(
-          runs: _runText(
-            sheet.footerNote.trim(),
-            italic: true,
-            fontSizeHalfPoints: _scaledHalfPoints(9, style.fontScale),
-          ),
-          alignment: 'center',
-          spaceBeforeTwips: 100,
-        ),
-      );
+      buffer.write(_paragraph('OjtFooterNote', sheet.footerNote.trim()));
     }
-
     return buffer.toString();
   }
 
-  static String _buildTraineeNameBlock({
-    required ExportSheet sheet,
-    required ExportStyle style,
-    required int contentWidth,
-  }) {
-    if (!style.showTraineeNameBlock) return '';
-    final scale = style.fontScale;
-    final buffer = StringBuffer();
-
-    if (style.singleLineTraineeName) {
-      final name = sheet.effectiveSingleLineName;
-      buffer.write(
-        _paragraph(
-          runs: '${_runText(
-            sheet.traineeSectionLabel,
-            bold: true,
-            fontSizeHalfPoints: _scaledHalfPoints(10.5, scale),
-          )}'
-              '${_runText('  ', fontSizeHalfPoints: _scaledHalfPoints(10.5, scale))}'
-              '${_runText(
-            name.isEmpty ? ' ' : name,
-            bold: true,
-            underline: true,
-            fontSizeHalfPoints: _scaledHalfPoints(10.5, scale),
-          )}',
-          spaceBeforeTwips: 40,
-          spaceAfterTwips: 80,
-        ),
-      );
-      return buffer.toString();
-    }
-
-    buffer.write(
-      _paragraph(
-        runs: _runText(
-          sheet.traineeSectionLabel,
-          bold: true,
-          fontSizeHalfPoints: _scaledHalfPoints(10.5, scale),
-        ),
-        spaceBeforeTwips: 40,
-      ),
+  static List<String> _traineeRows(
+    ExportSheet sheet,
+    ExportStyle style,
+    _Grid grid,
+    int labelWidth,
+  ) {
+    final valueWidth = grid.width - labelWidth;
+    final label = _Cell(
+      labelWidth,
+      _paragraph('OjtLabelStrong', sheet.traineeSectionLabel),
     );
-
-    final colWidth = (contentWidth / 3).round();
-    final widths = <int>[colWidth, colWidth, contentWidth - colWidth * 2];
+    if (style.singleLineTraineeName) {
+      return <String>[
+        grid.row(<_Cell>[
+          label,
+          _Cell(
+            valueWidth,
+            _paragraph('OjtTraineeName', sheet.effectiveSingleLineName),
+            underlined: true,
+          ),
+        ]),
+      ];
+    }
+    final third = valueWidth ~/ 3;
+    final widths = <int>[third, third, valueWidth - third * 2];
     final names = <String>[sheet.familyName, sheet.givenName, sheet.middleName];
-    final subLabels = <String>[
+    final captions = <String>[
       sheet.familySubLabel,
       sheet.givenSubLabel,
       sheet.middleSubLabel,
     ];
-
-    final valueCells = StringBuffer();
-    final subLabelCells = StringBuffer();
-    for (var i = 0; i < 3; i++) {
-      valueCells.write(
-        _tableCell(
-          widthTwips: widths[i],
-          contentXml: _paragraph(
-            runs: _runText(
-              names[i],
-              bold: true,
-              fontSizeHalfPoints: _scaledHalfPoints(10.5, scale),
-            ),
-            alignment: 'center',
+    return <String>[
+      grid.row(<_Cell>[
+        label,
+        for (var i = 0; i < 3; i++)
+          _Cell(
+            widths[i],
+            _paragraph('OjtTraineeName', names[i]),
+            underlined: true,
           ),
-          bordersXml: '<w:tcBorders><w:bottom w:val="single" '
-              'w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>',
-          verticalAlign: 'bottom',
-        ),
-      );
-      subLabelCells.write(
-        _tableCell(
-          widthTwips: widths[i],
-          contentXml: _paragraph(
-            runs: _runText(
-              subLabels[i],
-              fontSizeHalfPoints: _scaledHalfPoints(8.5, scale),
-            ),
-            alignment: 'center',
-          ),
-        ),
-      );
-    }
-
-    buffer.write(
-      _table(
-        contentWidth: contentWidth,
-        widths: widths,
-        rowsXml: '${_tableRow(cellsXml: valueCells.toString())}'
-            '${_tableRow(cellsXml: subLabelCells.toString())}',
-        showBorders: false,
-      ),
-    );
-    buffer.write(_spacerParagraph());
-    return buffer.toString();
+      ]),
+      grid.row(<_Cell>[
+        _Cell(labelWidth, _paragraph('OjtCaption', '')),
+        for (var i = 0; i < 3; i++)
+          _Cell(widths[i], _paragraph('OjtCaption', captions[i])),
+      ]),
+    ];
   }
 
-  static String _buildMetadataField({
-    required ExportMetadataField field,
-    required ExportStyle style,
-    required int contentWidth,
-  }) {
-    final fontSize = _scaledHalfPoints(10.5, style.fontScale);
-    final int labelWidth;
-    if (contentWidth <= 2880) {
-      labelWidth =
-          (contentWidth * 0.36).round().clamp(1, contentWidth - 1).toInt();
-    } else {
-      labelWidth = (contentWidth * 0.36)
-          .round()
-          .clamp(1440, contentWidth - 1440)
-          .toInt();
-    }
-    final underlineBorders = '<w:tcBorders><w:bottom w:val="single" '
-        'w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>';
-
-    if (field.isShortBox) {
-      final remaining = contentWidth - labelWidth;
-      final boxWidth = remaining > 2160 ? 2160 : remaining;
-      final fillerWidth = remaining - boxWidth;
-      final cells = StringBuffer()
-        ..write(
-          _tableCell(
-            widthTwips: labelWidth,
-            contentXml: _paragraph(
-              runs: _runText(field.label, fontSizeHalfPoints: fontSize),
-            ),
-            verticalAlign: 'center',
-          ),
-        )
-        ..write(
-          _tableCell(
-            widthTwips: boxWidth,
-            contentXml: _paragraph(
-              runs: _runText(
-                field.value.isEmpty ? ' ' : field.value,
-                bold: true,
-                fontSizeHalfPoints: fontSize,
-              ),
-              alignment: 'center',
-            ),
-            bordersXml: '<w:tcBorders>'
-                '<w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
-                '<w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
-                '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
-                '<w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
-                '</w:tcBorders>',
-            verticalAlign: 'center',
-          ),
-        );
-      final widths = <int>[labelWidth, boxWidth];
-      if (fillerWidth > 0) {
-        cells.write(_tableCell(widthTwips: fillerWidth, contentXml: '<w:p/>'));
-        widths.add(fillerWidth);
-      }
-      return '${_table(
-        contentWidth: contentWidth,
-        widths: widths,
-        rowsXml: _tableRow(cellsXml: cells.toString()),
-        showBorders: false,
-      )}${_spacerParagraph()}';
-    }
+  static String _fieldRow(
+    ExportMetadataField field,
+    _Grid grid,
+    int labelWidth,
+  ) {
+    final valueWidth = grid.width - labelWidth;
+    final label = _Cell(labelWidth, _paragraph('OjtLabel', field.label));
+    _Cell value(int width, String text) =>
+        _Cell(width, _paragraph('OjtValue', text), underlined: true);
 
     if (field.isRange) {
-      final remaining = contentWidth - labelWidth;
-      final connectorWidth =
-          (remaining * 0.12).round().clamp(360, 720).toInt();
-      final valueWidth = ((remaining - connectorWidth) / 2).round();
-      final endWidth = remaining - connectorWidth - valueWidth;
-      final cells = StringBuffer()
-        ..write(
-          _tableCell(
-            widthTwips: labelWidth,
-            contentXml: _paragraph(
-              runs: _runText(field.label, fontSizeHalfPoints: fontSize),
-            ),
-          ),
-        )
-        ..write(
-          _tableCell(
-            widthTwips: valueWidth,
-            contentXml: _paragraph(
-              runs: _runText(
-                field.value.isEmpty ? ' ' : field.value,
-                fontSizeHalfPoints: fontSize,
-              ),
-              alignment: 'center',
-            ),
-            bordersXml: underlineBorders,
-          ),
-        )
-        ..write(
-          _tableCell(
-            widthTwips: connectorWidth,
-            contentXml: _paragraph(
-              runs: _runText(field.rangeConnector, fontSizeHalfPoints: fontSize),
-              alignment: 'center',
-            ),
-          ),
-        )
-        ..write(
-          _tableCell(
-            widthTwips: endWidth,
-            contentXml: _paragraph(
-              runs: _runText(
-                field.endValue.isEmpty ? ' ' : field.endValue,
-                fontSizeHalfPoints: fontSize,
-              ),
-              alignment: 'center',
-            ),
-            bordersXml: underlineBorders,
-          ),
-        );
-      return '${_table(
-        contentWidth: contentWidth,
-        widths: <int>[labelWidth, valueWidth, connectorWidth, endWidth],
-        rowsXml: _tableRow(cellsXml: cells.toString()),
-        showBorders: false,
-      )}${_spacerParagraph()}';
+      final connectorWidth = (valueWidth * 0.11).round();
+      final startWidth = (valueWidth - connectorWidth) ~/ 2;
+      return grid.row(<_Cell>[
+        label,
+        value(startWidth, field.value),
+        _Cell(connectorWidth, _paragraph('OjtValue', field.rangeConnector)),
+        value(valueWidth - connectorWidth - startWidth, field.endValue),
+      ]);
     }
-
-    final remaining = contentWidth - labelWidth;
-    final cells = StringBuffer()
-      ..write(
-        _tableCell(
-          widthTwips: labelWidth,
-          contentXml: _paragraph(
-            runs: _runText(field.label, fontSizeHalfPoints: fontSize),
-          ),
-        ),
-      )
-      ..write(
-        _tableCell(
-          widthTwips: remaining,
-          contentXml: _paragraph(
-            runs: _runText(
-              field.value.isEmpty ? ' ' : field.value,
-              fontSizeHalfPoints: fontSize,
-            ),
-            alignment: 'center',
-          ),
-          bordersXml: underlineBorders,
-        ),
-      );
-    return '${_table(
-      contentWidth: contentWidth,
-      widths: <int>[labelWidth, remaining],
-      rowsXml: _tableRow(cellsXml: cells.toString()),
-      showBorders: false,
-    )}${_spacerParagraph()}';
+    const shortWidth = 2400;
+    if (field.isShortBox && valueWidth > shortWidth) {
+      return grid.row(<_Cell>[
+        label,
+        value(shortWidth, field.value),
+        _Cell(valueWidth - shortWidth, _paragraph('OjtLabel', '')),
+      ]);
+    }
+    return grid.row(<_Cell>[label, value(valueWidth, field.value)]);
   }
 
   static String _buildReportTable({
@@ -835,717 +746,510 @@ class DocxExportService {
     final defaultWeights = isAttendance
         ? ExportDocumentBuilder.defaultAttendanceColumnWeights
         : ExportDocumentBuilder.defaultProgressColumnWeights;
-    final configuredHeaders =
+    final headers =
         sheet.tableHeaders.isNotEmpty ? sheet.tableHeaders : defaultHeaders;
-    final columnCount = configuredHeaders.length < 4 ? 4 : configuredHeaders.length;
-    final headers = List<String>.generate(columnCount, (i) {
-      if (i < configuredHeaders.length) return configuredHeaders[i];
-      if (i < defaultHeaders.length) return defaultHeaders[i];
-      return '';
-    });
-
-    final styleWeights = style.columnFlexWeights;
-    final weights = List<double>.generate(columnCount, (i) {
-      if (i < styleWeights.length &&
-          styleWeights[i].isFinite &&
-          styleWeights[i] > 0) {
-        return styleWeights[i];
-      }
-      if (i < defaultWeights.length) return defaultWeights[i];
-      return 1.0;
-    });
+    final custom = style.columnFlexWeights;
+    final weights =
+        custom.length == 4 && custom.every((w) => w.isFinite && w > 0)
+            ? custom
+            : defaultWeights;
     final widths = _proportionalWidths(contentWidth, weights);
+    final grid = _Grid(contentWidth);
 
-    final headerCells = StringBuffer();
-    for (var i = 0; i < columnCount; i++) {
-      headerCells.write(
-        _tableCell(
-          widthTwips: widths[i],
-          contentXml: _paragraph(
-            runs: _runText(
-              headers[i],
-              bold: true,
-              fontSizeHalfPoints: _scaledHalfPoints(10.5, style.fontScale),
+    String tableRow(
+      List<String> cells, {
+      required double minHeight,
+      bool header = false,
+    }) {
+      return grid.row(
+        <_Cell>[
+          for (var i = 0; i < 4; i++)
+            _Cell(
+              widths[i],
+              cells[i],
+              verticalAlign:
+                  isAttendance || header || i == 0 ? 'center' : 'top',
             ),
-            alignment: 'center',
-          ),
-          verticalAlign: 'center',
-        ),
+        ],
+        minHeightTwips: (minHeight * 20).round(),
+        header: header,
       );
     }
-    final headerHeight =
-        (style.rowDensity.attendanceRowHeight * 20).round().clamp(240, 1200).toInt();
-    final rows = StringBuffer()
-      ..write(
-        _tableRow(
-          cellsXml: headerCells.toString(),
-          header: true,
-          heightTwips: headerHeight,
-        ),
-      );
 
+    final rows = <String>[
+      tableRow(
+        <String>[
+          for (var i = 0; i < 4; i++)
+            _paragraph('OjtTableHead', i < headers.length ? headers[i] : ''),
+        ],
+        minHeight: style.rowDensity.attendanceRowHeight,
+        header: true,
+      ),
+    ];
     if (isAttendance) {
-      final rowHeight = (style.rowDensity.attendanceRowHeight * 20)
-          .round()
-          .clamp(240, 1600)
-          .toInt();
       for (final row in sheet.attendanceRows) {
-        final cells = StringBuffer();
-        for (var i = 0; i < columnCount; i++) {
-          var text = '';
-          var alignment = 'left';
-          if (!row.isBlankSeparator) {
-            switch (i) {
-              case 0:
-                text = row.dateText;
-                alignment = 'left';
-                break;
-              case 1:
-                text = row.timeInText;
-                alignment = 'center';
-                break;
-              case 2:
-                text = row.timeOutText;
-                alignment = 'center';
-                break;
-              case 3:
-                text = row.hoursText;
-                alignment = 'center';
-                break;
-            }
-          }
-          cells.write(
-            _tableCell(
-              widthTwips: widths[i],
-              contentXml: _paragraph(
-                runs: text.isEmpty
-                    ? ''
-                    : _runText(
-                        text,
-                        fontSizeHalfPoints: _scaledHalfPoints(10, style.fontScale),
-                      ),
-                alignment: alignment,
-              ),
-              verticalAlign: 'center',
-            ),
-          );
-        }
-        rows.write(_tableRow(cellsXml: cells.toString(), heightTwips: rowHeight));
+        final blank = row.isBlankSeparator;
+        rows.add(
+          tableRow(
+            <String>[
+              _paragraph('OjtTableText', blank ? '' : row.dateText),
+              _paragraph('OjtTableCentered', blank ? '' : row.timeInText),
+              _paragraph('OjtTableCentered', blank ? '' : row.timeOutText),
+              _paragraph('OjtTableCentered', blank ? '' : row.hoursText),
+            ],
+            minHeight: style.rowDensity.attendanceRowHeight,
+          ),
+        );
       }
     } else {
-      final rowHeight = (style.rowDensity.progressRowMinHeight * 20)
-          .round()
-          .clamp(400, 3000)
-          .toInt();
       for (final row in sheet.progressRows) {
-        final cells = StringBuffer();
-        for (var i = 0; i < columnCount; i++) {
-          String contentXml;
-          if (row.isBlankRow) {
-            contentXml = '<w:p/>';
-          } else {
-            switch (i) {
-              case 0:
-                contentXml = _paragraph(
-                  runs: row.dateText.isEmpty
-                      ? ''
-                      : _runText(
-                          row.dateText,
-                          fontSizeHalfPoints:
-                              _scaledHalfPoints(9.5, style.fontScale),
-                        ),
-                  alignment: 'center',
-                );
-                break;
-              case 1:
-                contentXml = _buildStringListParagraphs(
-                  row.duties,
-                  bullet: row.bulletDuties,
-                  style: style,
-                );
-                break;
-              case 2:
-                contentXml = _buildStringListParagraphs(
-                  row.problems,
-                  bullet: row.bulletProblems,
-                  style: style,
-                );
-                break;
-              case 3:
-                contentXml = _paragraph(
-                  runs: row.remarks.isEmpty
-                      ? ''
-                      : _runText(
-                          row.remarks,
-                          fontSizeHalfPoints:
-                              _scaledHalfPoints(9.5, style.fontScale),
-                        ),
-                );
-                break;
-              default:
-                contentXml = '<w:p/>';
-                break;
-            }
-          }
-          cells.write(
-            _tableCell(
-              widthTwips: widths[i],
-              contentXml: contentXml,
-              verticalAlign: i == 0 ? 'center' : 'top',
-            ),
-          );
-        }
-        rows.write(_tableRow(cellsXml: cells.toString(), heightTwips: rowHeight));
+        final blank = row.isBlankRow;
+        rows.add(
+          tableRow(
+            <String>[
+              _paragraph('OjtTableCentered', blank ? '' : row.dateText),
+              _listParagraphs(blank ? const <String>[] : row.duties,
+                  bulleted: row.bulletDuties),
+              _listParagraphs(blank ? const <String>[] : row.problems,
+                  bulleted: row.bulletProblems),
+              _paragraph('OjtTableText', blank ? '' : row.remarks),
+            ],
+            minHeight: style.rowDensity.progressRowMinHeight,
+          ),
+        );
       }
     }
-
-    return '${_table(
-      contentWidth: contentWidth,
-      widths: widths,
-      rowsXml: rows.toString(),
-      showBorders: style.showTableBorders,
-    )}${_spacerParagraph()}';
+    return grid.table(
+      rows,
+      bordered: style.showTableBorders,
+      cellPadding: (
+        horizontal: 120,
+        vertical: isAttendance ? 0 : 80,
+      ),
+    );
   }
 
-  static String _buildStringListParagraphs(
-    List<String> items, {
-    required bool bullet,
-    required ExportStyle style,
-  }) {
-    final cleaned = items
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList(growable: false);
-    if (cleaned.isEmpty) return '<w:p/>';
-    final buffer = StringBuffer();
-    final fontSize = _scaledHalfPoints(9.5, style.fontScale);
-    for (final item in cleaned) {
-      final text = bullet ? '\u2022 $item' : item;
-      buffer.write(
+  static String _listParagraphs(List<String> items, {required bool bulleted}) {
+    final lines = ExportListText.renderLines(items, bulleted: bulleted);
+    if (lines.isEmpty) return _paragraph('OjtTableText', '');
+    return <String>[
+      for (final line in lines)
+        _paragraph(line.bulleted ? 'OjtTableList' : 'OjtTableText', line.text),
+    ].join();
+  }
+
+  static String _totalHoursTable(
+    ExportSheet sheet,
+    ExportStyle style,
+    int contentWidth,
+  ) {
+    const valueWidth = 1400;
+    const unitWidth = 800;
+    // Word has no "fit to text" cell in a fixed table, so size the label cell
+    // from its length; a longer label simply wraps.
+    final estimated =
+        (sheet.totalHoursLabel.length * 0.53 * 10.5 * 20 * style.fontScale)
+                .round() +
+            240;
+    final maxLabel = contentWidth - valueWidth - unitWidth;
+    final labelWidth =
+        maxLabel <= 1440 ? maxLabel : estimated.clamp(1440, maxLabel).toInt();
+    final grid = _Grid(labelWidth + valueWidth + unitWidth);
+    return grid.table(<String>[
+      grid.row(<_Cell>[
+        _Cell(labelWidth, _paragraph('OjtLabel', sheet.totalHoursLabel)),
+        _Cell(
+          valueWidth,
+          _paragraph('OjtTotal', sheet.effectiveTotalHoursText),
+          underlined: true,
+        ),
+        _Cell(
+          unitWidth,
+          _paragraph('OjtTotalUnit', sheet.totalHoursUnit),
+          underlined: true,
+        ),
+      ]),
+    ]);
+  }
+
+  /// Signature blocks two per row like the PDF, with a lone last one centered.
+  static String _signatureTable(
+    List<ExportSignatory> signatories,
+    int contentWidth,
+  ) {
+    const gapWidth = 480;
+    final grid = _Grid(contentWidth);
+
+    String block(ExportSignatory item, int width, {required bool first}) {
+      const lineWidth = 3700;
+      final inset = width > lineWidth ? (width - lineWidth) ~/ 2 : 0;
+      final indent = '<w:ind w:left="$inset" w:right="$inset"/>';
+      return <String>[
         _paragraph(
-          runs: _runText(text, fontSizeHalfPoints: fontSize),
-          spaceAfterTwips: 30,
+          'OjtSignHeading',
+          item.heading,
+          pPr: first ? '' : '<w:spacing w:before="360" w:after="480"/>',
         ),
-      );
+        _paragraph('OjtSignName', item.name, pPr: indent),
+        _paragraph('OjtSignRole', item.roleLabel),
+        if (item.subLabel.trim().isNotEmpty)
+          _paragraph('OjtCaption', item.subLabel),
+      ].join();
     }
-    return buffer.toString();
-  }
 
-  static String _buildTotalHoursRow({
-    required ExportSheet sheet,
-    required ExportStyle style,
-  }) {
-    final labelRun = _runText(
-      sheet.totalHoursLabel,
-      fontSizeHalfPoints: _scaledHalfPoints(10.5, style.fontScale),
-    );
-    final gapRun = _runText(
-      '  ',
-      fontSizeHalfPoints: _scaledHalfPoints(10.5, style.fontScale),
-    );
-    final value = sheet.effectiveTotalHoursText;
-    final valueRun = _runText(
-      value.isEmpty ? ' ' : value,
-      bold: true,
-      underline: true,
-      fontSizeHalfPoints: _scaledHalfPoints(10.5, style.fontScale),
-    );
-    final unit = sheet.totalHoursUnit.trim();
-    final unitRun = unit.isEmpty
-        ? ''
-        : _runText(
-            ' $unit',
-            fontSizeHalfPoints: _scaledHalfPoints(10, style.fontScale),
-          );
-    return _paragraph(
-      runs: '$labelRun$gapRun$valueRun$unitRun',
-      spaceBeforeTwips: 100,
-      spaceAfterTwips: 140,
-    );
-  }
-
-  static String _buildSignatoryGrid({
-    required ExportSheet sheet,
-    required ExportStyle style,
-    required int contentWidth,
-  }) {
-    final signatories = sheet.signatories;
-    if (signatories.isEmpty) return '';
-    final count = signatories.length;
-    final baseWidth = contentWidth ~/ count;
-    final widths = List<int>.generate(
-      count,
-      (i) => i == count - 1 ? contentWidth - baseWidth * (count - 1) : baseWidth,
-    );
-    final scale = style.fontScale;
-    final cells = StringBuffer();
-    for (var i = 0; i < count; i++) {
-      final sig = signatories[i];
-      final paragraphs = StringBuffer()
-        ..write(
-          _paragraph(
-            runs: _runText(
-              sig.heading,
-              fontSizeHalfPoints: _scaledHalfPoints(10.5, scale),
-            ),
-          ),
-        )
-        ..write(_paragraph(runs: '', spaceBeforeTwips: 420))
-        ..write(
-          _paragraph(
-            runs: _runText(
-              sig.name.isEmpty ? ' ' : sig.name,
-              bold: true,
-              underline: true,
-              fontSizeHalfPoints: _scaledHalfPoints(10, scale),
-            ),
-            alignment: 'center',
-            spaceAfterTwips: 30,
-          ),
-        )
-        ..write(
-          _paragraph(
-            runs: _runText(
-              sig.roleLabel,
-              fontSizeHalfPoints: _scaledHalfPoints(10, scale),
-            ),
-            alignment: 'center',
-            spaceAfterTwips: sig.subLabel.trim().isEmpty ? 0 : 20,
-          ),
+    final rows = <String>[];
+    for (var i = 0; i < signatories.length; i += 2) {
+      final first = i == 0;
+      if (i + 1 < signatories.length) {
+        final half = (contentWidth - gapWidth) ~/ 2;
+        final rest = contentWidth - gapWidth - half;
+        rows.add(
+          grid.row(<_Cell>[
+            _Cell(half, block(signatories[i], half, first: first)),
+            _Cell(gapWidth, _paragraph('Normal', '')),
+            _Cell(rest, block(signatories[i + 1], rest, first: first)),
+          ]),
         );
-      if (sig.subLabel.trim().isNotEmpty) {
-        paragraphs.write(
-          _paragraph(
-            runs: _runText(
-              sig.subLabel,
-              fontSizeHalfPoints: _scaledHalfPoints(8.5, scale),
-            ),
-            alignment: 'center',
+      } else {
+        final width = contentWidth < 4800 ? contentWidth : 4800;
+        final side = (contentWidth - width) ~/ 2;
+        final cell = _Cell(width, block(signatories[i], width, first: first));
+        rows.add(
+          grid.row(
+            side == 0
+                ? <_Cell>[cell]
+                : <_Cell>[
+                    _Cell(side, _paragraph('Normal', '')),
+                    cell,
+                    _Cell(
+                      contentWidth - side - width,
+                      _paragraph('Normal', ''),
+                    ),
+                  ],
           ),
         );
       }
-      cells.write(
-        _tableCell(
-          widthTwips: widths[i],
-          contentXml: paragraphs.toString(),
-          verticalAlign: 'top',
-        ),
-      );
     }
-    return _table(
-      contentWidth: contentWidth,
-      widths: widths,
-      rowsXml: _tableRow(cellsXml: cells.toString()),
-      showBorders: false,
-    );
+    return grid.table(rows);
   }
 
-  static ({
-    String xml,
-    String relsXml,
-    List<SimpleZipEntry> mediaEntries,
-  }) _buildHeaderPart({
+  // ---------------------------------------------------------------------------
+  // Page header
+  // ---------------------------------------------------------------------------
+
+  static ({String xml, String relsXml, List<_HeaderImage> images})
+      _buildHeader({
     required ExportStyle style,
     required OjtSettings settings,
     required ExportSheet? sheet,
-    required Uint8List? leftLogoBytes,
-    required Uint8List? rightLogoBytes,
-    required Uint8List? headerBannerBytes,
+    required _HeaderImage? leftLogo,
+    required _HeaderImage? rightLogo,
+    required _HeaderImage? banner,
     required int contentWidth,
   }) {
-    final allowBanner = style.headerStyle == ExportHeaderStyle.officialBanner;
-    final allowLogos = style.headerStyle == ExportHeaderStyle.officialBanner ||
-        style.headerStyle == ExportHeaderStyle.customSchoolHeader;
-    final left = allowLogos
-        ? _prepareHeaderImage(
-            drawingId: 1,
-            relId: 'rIdLeftLogo',
-            mediaFileName: 'left_logo.png',
-            bytes: leftLogoBytes,
-            displayName: 'Left Logo',
-            maxWidthInches: 1.03,
-            maxHeightInches: 0.97,
-          )
-        : null;
-    final banner = allowBanner
-        ? _prepareHeaderImage(
-            drawingId: 2,
-            relId: 'rIdHeaderBanner',
-            mediaFileName: 'header_banner.png',
-            bytes: headerBannerBytes,
-            displayName: 'Header Banner',
-            maxWidthInches: 5.23,
-            maxHeightInches: 1.23,
-          )
-        : null;
-    final right = allowLogos
-        ? _prepareHeaderImage(
-            drawingId: 3,
-            relId: 'rIdRightLogo',
-            mediaFileName: 'right_logo.png',
-            bytes: rightLogoBytes,
-            displayName: 'Right Logo',
-            maxWidthInches: 0.85,
-            maxHeightInches: 0.85,
-          )
-        : null;
+    final address = sheet?.institutionAddress ?? settings.institutionAddress;
+    final college = sheet?.collegeName ?? settings.collegeName;
+    final schoolText = <String>[
+      _paragraph(
+        'OjtSchoolName',
+        sheet?.institutionName ?? settings.institutionName,
+      ),
+      if (address.trim().isNotEmpty) _paragraph('OjtSchoolLine', address),
+      if (college.trim().isNotEmpty) _paragraph('OjtSchoolCollege', college),
+    ].join();
 
-    final rels = <String>[];
-    final mediaEntries = <SimpleZipEntry>[];
-    for (final prepared in <({
-      String runXml,
-      String relationshipXml,
-      SimpleZipEntry mediaEntry,
-    })?>[left, banner, right]) {
-      if (prepared != null) {
-        rels.add(prepared.relationshipXml);
-        mediaEntries.add(prepared.mediaEntry);
+    final images = <_HeaderImage>[];
+    final String content;
+    if (style.headerStyle == ExportHeaderStyle.officialBanner &&
+        leftLogo != null &&
+        banner != null) {
+      images.addAll(<_HeaderImage>[leftLogo, banner]);
+      // 1.03" logo + 5.23" banner, scaled down together on narrow pages.
+      final fit = (contentWidth / 1440 / 6.4).clamp(0.1, 1.0).toDouble();
+      content = '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
+          '${leftLogo.runXml(1, maxWidth: 1.03 * fit, maxHeight: 0.97 * fit)}'
+          '<w:r><w:t xml:space="preserve"> </w:t></w:r>'
+          '${banner.runXml(2, maxWidth: 5.23 * fit, maxHeight: 1.23 * fit)}'
+          '</w:p>';
+    } else if (style.headerStyle != ExportHeaderStyle.textOnlyHeader &&
+        (leftLogo != null || rightLogo != null)) {
+      const sideWidth = 1200;
+      String logoCell(_HeaderImage? image, int id) {
+        if (image == null) return _paragraph('OjtSchoolLine', '');
+        images.add(image);
+        return '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
+            '${image.runXml(id, maxWidth: 0.75, maxHeight: 0.75)}</w:p>';
       }
+
+      final grid = _Grid(contentWidth);
+      content = grid.table(<String>[
+        grid.row(<_Cell>[
+          _Cell(sideWidth, logoCell(leftLogo, 1), verticalAlign: 'center'),
+          _Cell(contentWidth - sideWidth * 2, schoolText,
+              verticalAlign: 'center'),
+          _Cell(sideWidth, logoCell(rightLogo, 2), verticalAlign: 'center'),
+        ]),
+      ]);
+    } else {
+      content = schoolText;
     }
 
-    final institutionName = sheet?.institutionName ?? settings.institutionName;
-    final institutionAddress =
-        sheet?.institutionAddress ?? settings.institutionAddress;
-    final collegeName = sheet?.collegeName ?? settings.collegeName;
-    final scale = style.fontScale;
-
-    String institutionParagraphs() {
-      final buffer = StringBuffer()
-        ..write(
-          _paragraph(
-            runs: _runText(
-              institutionName,
-              bold: true,
-              fontSizeHalfPoints: _scaledHalfPoints(11, scale),
-            ),
-            alignment: 'center',
-            spaceAfterTwips: 20,
-          ),
+    final relationships = images
+        .map(
+          (image) => '<Relationship Id="${image.relationshipId}" '
+              'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+              'Target="media/${image.fileName}"/>',
         )
-        ..write(
-          _paragraph(
-            runs: _runText(
-              institutionAddress,
-              fontSizeHalfPoints: _scaledHalfPoints(9.5, scale),
-            ),
-            alignment: 'center',
-            spaceAfterTwips: 20,
-          ),
-        )
-        ..write(
-          _paragraph(
-            runs: _runText(
-              collegeName,
-              bold: true,
-              fontSizeHalfPoints: _scaledHalfPoints(9.5, scale),
-            ),
-            alignment: 'center',
-            spaceAfterTwips: 40,
-          ),
-        );
-      return buffer.toString();
-    }
-
-    final content = StringBuffer();
-    switch (style.headerStyle) {
-      case ExportHeaderStyle.officialBanner:
-        final drawingRuns = <String>[
-          if (left != null) left.runXml,
-          if (banner != null) banner.runXml,
-          if (right != null) right.runXml,
-        ];
-        if (drawingRuns.isNotEmpty) {
-          content.write(
-            _paragraph(
-              runs: drawingRuns.join(
-                _runText('  ', fontSizeHalfPoints: _scaledHalfPoints(9, scale)),
-              ),
-              alignment: 'center',
-              spaceAfterTwips: 40,
-            ),
-          );
-          if (banner == null) {
-            content.write(institutionParagraphs());
-          }
-        } else {
-          content.write(institutionParagraphs());
-        }
-        break;
-      case ExportHeaderStyle.customSchoolHeader:
-        final leftRun = left?.runXml;
-        final rightRun = right?.runXml;
-        if (leftRun != null || rightRun != null) {
-          final sideWidth =
-              (contentWidth * 0.16).round().clamp(900, 1800).toInt();
-          final middleWidth = contentWidth - sideWidth * 2;
-          final cells = StringBuffer()
-            ..write(
-              _tableCell(
-                widthTwips: sideWidth,
-                contentXml: leftRun != null
-                    ? _paragraph(runs: leftRun, alignment: 'center')
-                    : '<w:p/>',
-                verticalAlign: 'center',
-              ),
-            )
-            ..write(
-              _tableCell(
-                widthTwips: middleWidth,
-                contentXml: institutionParagraphs(),
-                verticalAlign: 'center',
-              ),
-            )
-            ..write(
-              _tableCell(
-                widthTwips: sideWidth,
-                contentXml: rightRun != null
-                    ? _paragraph(runs: rightRun, alignment: 'center')
-                    : '<w:p/>',
-                verticalAlign: 'center',
-              ),
-            );
-          content.write(
-            _table(
-              contentWidth: contentWidth,
-              widths: <int>[sideWidth, middleWidth, sideWidth],
-              rowsXml: _tableRow(cellsXml: cells.toString()),
-              showBorders: false,
-            ),
-          );
-        } else {
-          content.write(institutionParagraphs());
-        }
-        break;
-      case ExportHeaderStyle.textOnlyHeader:
-        content.write(institutionParagraphs());
-        break;
-      case ExportHeaderStyle.none:
-        break;
-    }
-
-    final headerXml = '$_xmlDeclaration\n'
-        '<w:hdr xmlns:w="$_wNs" xmlns:r="$_rNs" '
-        'xmlns:wp="$_wpNs" xmlns:a="$_aNs" xmlns:pic="$_picNs">'
-        '$content'
-        '</w:hdr>';
-    final relsXml = '$_xmlDeclaration\n'
-        '<Relationships xmlns="$_packageRelsNs">'
-        '${rels.join()}'
-        '</Relationships>';
-    return (xml: headerXml, relsXml: relsXml, mediaEntries: mediaEntries);
+        .join();
+    return (
+      xml: '$_xmlDeclaration\n'
+          '<w:hdr xmlns:w="$_wNs" xmlns:r="$_rNs" '
+          'xmlns:wp="$_wpNs" xmlns:a="$_aNs" xmlns:pic="$_picNs">'
+          '$content${_gap(13)}'
+          '</w:hdr>',
+      relsXml: '$_xmlDeclaration\n'
+          '<Relationships xmlns="$_packageRelsNs">$relationships</Relationships>',
+      images: images,
+    );
   }
 
-  static ({
-    String runXml,
-    String relationshipXml,
-    SimpleZipEntry mediaEntry,
-  })? _prepareHeaderImage({
-    required int drawingId,
-    required String relId,
-    required String mediaFileName,
-    required Uint8List? bytes,
-    required String displayName,
-    required double maxWidthInches,
-    required double maxHeightInches,
-  }) {
-    if (bytes == null || bytes.isEmpty) return null;
-    final dims = readPngDimensions(bytes);
-    final pixW = (dims?.width ?? 1).toDouble();
-    final pixH = (dims?.height ?? 1).toDouble();
-    const emuPerInch = 914400.0;
-    final maxW = maxWidthInches * emuPerInch;
-    final maxH = maxHeightInches * emuPerInch;
-    final aspect = pixW > 0 && pixH > 0 ? pixW / pixH : 1.0;
-    var cx = maxW;
-    var cy = cx / aspect;
-    if (cy > maxH) {
-      cy = maxH;
-      cx = cy * aspect;
+  // ---------------------------------------------------------------------------
+  // XML helpers
+  // ---------------------------------------------------------------------------
+
+  /// A styled paragraph. [pPr] holds overrides in OOXML schema order.
+  static String _paragraph(String styleId, String text, {String pPr = ''}) {
+    final styleXml = styleId == 'Normal' ? '' : '<w:pStyle w:val="$styleId"/>';
+    final lines =
+        text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+    final run = text.isEmpty
+        ? ''
+        : '<w:r>${lines.map((line) => '<w:t xml:space="preserve">${sanitizeXmlText(line)}</w:t>').join('<w:br/>')}</w:r>';
+    final properties = '$styleXml$pPr';
+    return '<w:p>'
+        '${properties.isEmpty ? '' : '<w:pPr>$properties</w:pPr>'}'
+        '$run</w:p>';
+  }
+
+  /// An empty paragraph exactly [points] tall, used between tables (Word merges
+  /// tables that touch) and to carry a section break.
+  static String _gap(int points, {String? sectionXml}) => '<w:p><w:pPr>'
+      '<w:spacing w:line="${points * 20}" w:lineRule="exact"/>'
+      '<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr>'
+      '${sectionXml ?? ''}'
+      '</w:pPr></w:p>';
+}
+
+class _Cell {
+  const _Cell(
+    this.width,
+    this.contentXml, {
+    this.underlined = false,
+    this.verticalAlign = 'bottom',
+  });
+
+  final int width;
+  final String contentXml;
+  final bool underlined;
+  final String verticalAlign;
+}
+
+/// Builds one Word table whose rows may split their width differently: column
+/// edges are collected from every row, and cells span the columns they cover.
+class _Grid {
+  _Grid(this.width);
+
+  final int width;
+  final Set<int> _edges = <int>{};
+  final List<List<_Cell>> _rows = <List<_Cell>>[];
+  final List<String> _rowProperties = <String>[];
+
+  /// Registers a row and returns a token to pass to [table] in display order.
+  String row(List<_Cell> cells, {int? minHeightTwips, bool header = false}) {
+    var edge = 0;
+    for (final cell in cells) {
+      edge += cell.width;
+      _edges.add(edge);
     }
-    final cxEmu = cx.round() < 1 ? 1 : cx.round();
-    final cyEmu = cy.round() < 1 ? 1 : cy.round();
-    final escapedDisplayName = sanitizeXmlText(displayName);
-    final runXml = '<w:r><w:drawing>'
+    _rows.add(cells);
+    _rowProperties.add(
+      '<w:trPr><w:cantSplit/>'
+      '${minHeightTwips == null ? '' : '<w:trHeight w:val="$minHeightTwips" w:hRule="atLeast"/>'}'
+      '${header ? '<w:tblHeader/>' : ''}</w:trPr>',
+    );
+    return '${_rows.length - 1}';
+  }
+
+  String table(
+    List<String> rowTokens, {
+    bool bordered = false,
+    ({int horizontal, int vertical}) cellPadding = (horizontal: 0, vertical: 0),
+  }) {
+    final edges = _edges.toList()..sort();
+    final gridColumns = StringBuffer();
+    var previous = 0;
+    for (final edge in edges) {
+      gridColumns.write('<w:gridCol w:w="${edge - previous}"/>');
+      previous = edge;
+    }
+
+    final rowsXml = StringBuffer();
+    for (final token in rowTokens) {
+      final index = int.parse(token);
+      rowsXml.write('<w:tr>${_rowProperties[index]}');
+      var start = 0;
+      for (final cell in _rows[index]) {
+        final end = start + cell.width;
+        final span = edges.where((e) => e > start && e <= end).length;
+        rowsXml.write(
+          '<w:tc><w:tcPr><w:tcW w:w="${cell.width}" w:type="dxa"/>'
+          '${span > 1 ? '<w:gridSpan w:val="$span"/>' : ''}'
+          '${cell.underlined ? '<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>' : ''}'
+          '<w:vAlign w:val="${cell.verticalAlign}"/></w:tcPr>'
+          '${cell.contentXml}</w:tc>',
+        );
+        start = end;
+      }
+      rowsXml.write('</w:tr>');
+    }
+
+    final borders = bordered
+        ? '<w:tblBorders>${<String>[
+            'top',
+            'left',
+            'bottom',
+            'right',
+            'insideH',
+            'insideV',
+          ].map((side) => '<w:$side w:val="single" w:sz="6" w:space="0" w:color="000000"/>').join()}</w:tblBorders>'
+        : '';
+    final (:horizontal, :vertical) = cellPadding;
+    return '<w:tbl><w:tblPr>'
+        '<w:tblW w:w="$width" w:type="dxa"/>'
+        '$borders'
+        '<w:tblLayout w:type="fixed"/>'
+        '<w:tblCellMar>'
+        '<w:top w:w="$vertical" w:type="dxa"/>'
+        '<w:left w:w="$horizontal" w:type="dxa"/>'
+        '<w:bottom w:w="$vertical" w:type="dxa"/>'
+        '<w:right w:w="$horizontal" w:type="dxa"/>'
+        '</w:tblCellMar></w:tblPr>'
+        '<w:tblGrid>$gridColumns</w:tblGrid>'
+        '$rowsXml</w:tbl>';
+  }
+}
+
+/// A header picture with its real format, so JPEG logos are not mislabeled as
+/// PNG (which Word shows as a broken image) or stretched.
+class _HeaderImage {
+  const _HeaderImage._({
+    required this.name,
+    required this.extension,
+    required this.bytes,
+    required this.aspect,
+  });
+
+  final String name;
+  final String extension;
+  final Uint8List bytes;
+  final double aspect;
+
+  String get fileName => '$name.$extension';
+  String get relationshipId => 'rId_$name';
+
+  /// Null when there are no bytes or the format is one Word cannot embed.
+  static _HeaderImage? tryRead(String name, Uint8List? bytes) {
+    if (bytes == null || bytes.isEmpty) return null;
+    final png = DocxExportService.readPngDimensions(bytes);
+    final size = png ?? DocxExportService.readJpegDimensions(bytes);
+    if (size == null) return null;
+    return _HeaderImage._(
+      name: name,
+      extension: png != null ? 'png' : 'jpg',
+      bytes: bytes,
+      aspect: size.width / size.height,
+    );
+  }
+
+  String runXml(
+    int id, {
+    required double maxWidth,
+    required double maxHeight,
+  }) {
+    var width = maxWidth;
+    var height = width / aspect;
+    if (height > maxHeight) {
+      height = maxHeight;
+      width = height * aspect;
+    }
+    final cx = (width * 914400).round();
+    final cy = (height * 914400).round();
+    return '<w:r><w:drawing>'
         '<wp:inline distT="0" distB="0" distL="0" distR="0">'
-        '<wp:extent cx="$cxEmu" cy="$cyEmu"/>'
+        '<wp:extent cx="$cx" cy="$cy"/>'
         '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
-        '<wp:docPr id="$drawingId" name="$escapedDisplayName"/>'
+        '<wp:docPr id="$id" name="$name"/>'
         '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/>'
         '</wp:cNvGraphicFramePr>'
         '<a:graphic>'
         '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
         '<pic:pic>'
-        '<pic:nvPicPr><pic:cNvPr id="$drawingId" name="$mediaFileName"/>'
+        '<pic:nvPicPr><pic:cNvPr id="$id" name="$fileName"/>'
         '<pic:cNvPicPr/></pic:nvPicPr>'
-        '<pic:blipFill><a:blip r:embed="$relId"/>'
+        '<pic:blipFill><a:blip r:embed="$relationshipId"/>'
         '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
         '<pic:spPr><a:xfrm><a:off x="0" y="0"/>'
-        '<a:ext cx="$cxEmu" cy="$cyEmu"/></a:xfrm>'
+        '<a:ext cx="$cx" cy="$cy"/></a:xfrm>'
         '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
-        '</pic:pic>'
-        '</a:graphicData>'
-        '</a:graphic>'
+        '</pic:pic></a:graphicData></a:graphic>'
         '</wp:inline></w:drawing></w:r>';
-    final relationshipXml = '<Relationship Id="$relId" '
-        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
-        'Target="media/$mediaFileName"/>';
-    final mediaEntry = SimpleZipEntry(
-      name: 'word/media/$mediaFileName',
-      bytes: Uint8List.fromList(bytes),
-      compress: false,
-    );
-    return (
-      runXml: runXml,
-      relationshipXml: relationshipXml,
-      mediaEntry: mediaEntry,
-    );
+  }
+}
+
+/// Collects header parts for all sections, reusing one part when sheets share
+/// the same header and storing each picture once.
+class _HeaderParts {
+  final List<({String xml, String relsXml})> _parts =
+      <({String xml, String relsXml})>[];
+  final Map<String, _HeaderImage> _images = <String, _HeaderImage>{};
+
+  String referenceFor(
+    ({String xml, String relsXml, List<_HeaderImage> images}) header,
+  ) {
+    for (final image in header.images) {
+      _images[image.fileName] = image;
+    }
+    var index = _parts.indexWhere((part) => part.xml == header.xml);
+    if (index < 0) {
+      _parts.add((xml: header.xml, relsXml: header.relsXml));
+      index = _parts.length - 1;
+    }
+    return '<w:headerReference w:type="default" r:id="rIdHeader${index + 1}"/>';
   }
 
-  static String _table({
-    required int contentWidth,
-    required List<int> widths,
-    required String rowsXml,
-    required bool showBorders,
-  }) {
-    final grid = StringBuffer();
-    for (final width in widths) {
-      grid.write('<w:gridCol w:w="$width"/>');
-    }
-    return '<w:tbl>'
-        '<w:tblPr>'
-        '<w:tblW w:w="$contentWidth" w:type="dxa"/>'
-        '${_tableBorders(showBorders)}'
-        '<w:tblLayout w:type="fixed"/>'
-        '<w:tblCellMar>'
-        '<w:top w:w="0" w:type="dxa"/>'
-        '<w:left w:w="80" w:type="dxa"/>'
-        '<w:bottom w:w="0" w:type="dxa"/>'
-        '<w:right w:w="80" w:type="dxa"/>'
-        '</w:tblCellMar>'
-        '</w:tblPr>'
-        '<w:tblGrid>$grid</w:tblGrid>'
-        '$rowsXml'
-        '</w:tbl>';
-  }
+  String documentRelationships(String relsBase) => <String>[
+        for (var i = 1; i <= _parts.length; i++)
+          '<Relationship Id="rIdHeader$i" Type="$relsBase/header" Target="header$i.xml"/>',
+      ].join();
 
-  static String _tableBorders(bool show) {
-    if (show) {
-      return '<w:tblBorders>'
-          '<w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-          '<w:left w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-          '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-          '<w:right w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-          '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-          '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-          '</w:tblBorders>';
-    }
-    return '<w:tblBorders>'
-        '<w:top w:val="nil"/>'
-        '<w:left w:val="nil"/>'
-        '<w:bottom w:val="nil"/>'
-        '<w:right w:val="nil"/>'
-        '<w:insideH w:val="nil"/>'
-        '<w:insideV w:val="nil"/>'
-        '</w:tblBorders>';
-  }
+  String contentTypes(String typesBase) => <String>[
+        for (var i = 1; i <= _parts.length; i++)
+          '<Override PartName="/word/header$i.xml" ContentType="$typesBase.header+xml"/>',
+      ].join();
 
-  static String _tableRow({
-    required String cellsXml,
-    bool header = false,
-    int? heightTwips,
-  }) {
-    final trPr = StringBuffer();
-    if (heightTwips != null) {
-      trPr.write('<w:trHeight w:val="$heightTwips" w:hRule="atLeast"/>');
-    }
-    if (header) {
-      trPr.write('<w:tblHeader/>');
-    }
-    final trPrXml = trPr.isEmpty ? '' : '<w:trPr>$trPr</w:trPr>';
-    return '<w:tr>$trPrXml$cellsXml</w:tr>';
-  }
-
-  static String _tableCell({
-    required int widthTwips,
-    required String contentXml,
-    String? bordersXml,
-    String? verticalAlign,
-  }) {
-    final tcPr = StringBuffer()
-      ..write('<w:tcW w:w="$widthTwips" w:type="dxa"/>');
-    if (bordersXml != null) tcPr.write(bordersXml);
-    if (verticalAlign != null) {
-      tcPr.write('<w:vAlign w:val="$verticalAlign"/>');
-    }
-    final content = contentXml.isEmpty ? '<w:p/>' : contentXml;
-    return '<w:tc><w:tcPr>$tcPr</w:tcPr>$content</w:tc>';
-  }
-
-  static String _paragraph({
-    required String runs,
-    String alignment = 'left',
-    int? spaceBeforeTwips,
-    int? spaceAfterTwips,
-    int? lineTwips,
-    String lineRule = 'auto',
-  }) {
-    final pPr = StringBuffer();
-    if (spaceBeforeTwips != null ||
-        spaceAfterTwips != null ||
-        lineTwips != null) {
-      pPr.write('<w:spacing');
-      if (spaceBeforeTwips != null) {
-        pPr.write(' w:before="$spaceBeforeTwips"');
-      }
-      if (spaceAfterTwips != null) {
-        pPr.write(' w:after="$spaceAfterTwips"');
-      }
-      if (lineTwips != null) {
-        pPr.write(' w:line="$lineTwips" w:lineRule="$lineRule"');
-      }
-      pPr.write('/>');
-    }
-    if (alignment.isNotEmpty) {
-      pPr.write('<w:jc w:val="$alignment"/>');
-    }
-    final pPrXml = pPr.isEmpty ? '' : '<w:pPr>$pPr</w:pPr>';
-    return '<w:p>$pPrXml$runs</w:p>';
-  }
-
-  static String _spacerParagraph() {
-    return '<w:p><w:pPr>'
-        '<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>'
-        '<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr>'
-        '</w:pPr></w:p>';
-  }
-
-  static String _runText(
-    String text, {
-    bool bold = false,
-    bool italic = false,
-    bool underline = false,
-    int? fontSizeHalfPoints,
-  }) {
-    final rPr = StringBuffer();
-    if (bold) rPr.write('<w:b/><w:bCs/>');
-    if (italic) rPr.write('<w:i/><w:iCs/>');
-    if (fontSizeHalfPoints != null) {
-      rPr.write(
-        '<w:sz w:val="$fontSizeHalfPoints"/>'
-        '<w:szCs w:val="$fontSizeHalfPoints"/>',
-      );
-    }
-    if (underline) rPr.write('<w:u w:val="single"/>');
-    final rPrXml = rPr.isEmpty ? '' : '<w:rPr>$rPr</w:rPr>';
-    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    final lines = normalized.split('\n');
-    final content = StringBuffer();
-    for (var i = 0; i < lines.length; i++) {
-      if (i > 0) content.write('<w:br/>');
-      content.write(
-        '<w:t xml:space="preserve">${sanitizeXmlText(lines[i])}</w:t>',
-      );
-    }
-    return '<w:r>$rPrXml$content</w:r>';
-  }
+  List<SimpleZipEntry> entries() => <SimpleZipEntry>[
+        for (var i = 0; i < _parts.length; i++) ...<SimpleZipEntry>[
+          DocxExportService._xmlEntry('word/header${i + 1}.xml', _parts[i].xml),
+          DocxExportService._xmlEntry(
+            'word/_rels/header${i + 1}.xml.rels',
+            _parts[i].relsXml,
+          ),
+        ],
+        for (final image in _images.values)
+          SimpleZipEntry(
+            name: 'word/media/${image.fileName}',
+            bytes: image.bytes,
+            compress: false,
+          ),
+      ];
 }

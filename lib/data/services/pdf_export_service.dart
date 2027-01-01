@@ -11,6 +11,7 @@ import '../../domain/models/holiday_entry.dart';
 import '../../domain/models/ojt_settings.dart';
 import '../../domain/models/weekly_progress_entry.dart';
 import '../../domain/services/export_document_builder.dart';
+import '../../domain/services/export_list_text.dart';
 import '../../domain/services/week_organizer.dart';
 
 /// Generates styled PDF reports from any [ExportDocument], including the
@@ -1094,11 +1095,8 @@ class PdfExportService {
     required ExportStyle style,
     required _PdfFonts fonts,
   }) {
-    final cleaned = items
-        .map((item) => sanitizePdfText(item).trim())
-        .where((item) => item.isNotEmpty)
-        .toList();
-    if (cleaned.isEmpty) {
+    final lines = ExportListText.renderLines(items, bulleted: bullet);
+    if (lines.isEmpty) {
       return pw.SizedBox();
     }
     final itemStyle = pw.TextStyle(
@@ -1106,44 +1104,31 @@ class PdfExportService {
       fontSize: _fs(9.5, style),
     );
 
-    if (!bullet) {
-      return pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: cleaned
-            .map(
-              (item) => pw.Padding(
-                padding: const pw.EdgeInsets.only(bottom: 3),
-                child: pw.Text(item, style: itemStyle),
-              ),
-            )
-            .toList(),
-      );
-    }
-
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: cleaned.map((item) {
+      children: lines.map((line) {
+        final text = pw.Text(sanitizePdfText(line.text), style: itemStyle);
         return pw.Padding(
           padding: const pw.EdgeInsets.only(bottom: 3),
-          child: pw.Row(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: <pw.Widget>[
-              pw.Padding(
-                padding: const pw.EdgeInsets.only(top: 4, right: 5),
-                child: pw.Container(
-                  width: 3.2,
-                  height: 3.2,
-                  decoration: const pw.BoxDecoration(
-                    color: PdfColors.black,
-                    shape: pw.BoxShape.circle,
-                  ),
+          child: !line.bulleted
+              ? text
+              : pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: <pw.Widget>[
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.only(top: 4, right: 5),
+                      child: pw.Container(
+                        width: 3.2,
+                        height: 3.2,
+                        decoration: const pw.BoxDecoration(
+                          color: PdfColors.black,
+                          shape: pw.BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    pw.Expanded(child: text),
+                  ],
                 ),
-              ),
-              pw.Expanded(
-                child: pw.Text(item, style: itemStyle),
-              ),
-            ],
-          ),
         );
       }).toList(),
     );

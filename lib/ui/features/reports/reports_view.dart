@@ -317,17 +317,9 @@ class _ReportsViewState extends State<ReportsView> {
               });
             }
           },
-          onDiscardDraft: () async {
-            await widget.viewModel.deleteExportDraft(draftKey);
-            if (mounted) {
-              setState(() {
-                _useDraftOverride.remove(draftKey);
-              });
-            }
-          },
           onSaveTemplate: (template) =>
               widget.viewModel.saveExportTemplate(template),
-          hasSavedDraft: widget.viewModel.hasExportDraft(draftKey),
+          currentTemplate: () => widget.viewModel.settings.exportTemplate,
           hasCustomTemplate:
               widget.viewModel.settings.exportTemplate?.hasCustomizations ??
                   false,

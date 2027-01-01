@@ -723,44 +723,47 @@ class ExportDocumentBuilder {
     required String weekValue,
   }) {
     final extra = template?.extraMetadataFields ?? const <ExportMetadataField>[];
-    return List<ExportMetadataField>.unmodifiable(<ExportMetadataField>[
-      ExportMetadataField(
-        id: 'partner',
-        label: _resolveText(
-          template?.customPartnerLabelAttendance,
-          _defaultAttendancePartnerLabel,
+    return _applyCustomFields(
+      custom: template?.customAttendanceFields,
+      extra: extra,
+      builtIn: <ExportMetadataField>[
+        ExportMetadataField(
+          id: 'partner',
+          label: _resolveText(
+            template?.customPartnerLabelAttendance,
+            _defaultAttendancePartnerLabel,
+          ),
+          value: settings.trainingPartner,
         ),
-        value: settings.trainingPartner,
-      ),
-      ExportMetadataField(
-        id: 'period',
-        label: _resolveText(
-          template?.customPeriodLabel,
-          _defaultPeriodLabel,
+        ExportMetadataField(
+          id: 'period',
+          label: _resolveText(
+            template?.customPeriodLabel,
+            _defaultPeriodLabel,
+          ),
+          value: periodStartText,
+          isRange: true,
+          rangeConnector: 'To',
+          endValue: periodEndText,
         ),
-        value: periodStartText,
-        isRange: true,
-        rangeConnector: 'To',
-        endValue: periodEndText,
-      ),
-      ExportMetadataField(
-        id: 'department',
-        label: _resolveText(
-          template?.customDepartmentLabel,
-          _defaultDepartmentLabel,
+        ExportMetadataField(
+          id: 'department',
+          label: _resolveText(
+            template?.customDepartmentLabel,
+            _defaultDepartmentLabel,
+          ),
+          value: settings.departmentAssigned,
         ),
-        value: settings.departmentAssigned,
-      ),
-      ExportMetadataField(
-        id: 'week',
-        label: _resolveText(
-          template?.customWeekLabelAttendance,
-          _defaultAttendanceWeekLabel,
+        ExportMetadataField(
+          id: 'week',
+          label: _resolveText(
+            template?.customWeekLabelAttendance,
+            _defaultAttendanceWeekLabel,
+          ),
+          value: weekValue,
         ),
-        value: weekValue,
-      ),
-      ...extra,
-    ]);
+      ],
+    );
   }
 
   static List<ExportMetadataField> _buildProgressMetadataFields({
@@ -771,44 +774,71 @@ class ExportDocumentBuilder {
     required String weekValue,
   }) {
     final extra = template?.extraMetadataFields ?? const <ExportMetadataField>[];
-    return List<ExportMetadataField>.unmodifiable(<ExportMetadataField>[
-      ExportMetadataField(
-        id: 'partner',
-        label: _resolveText(
-          template?.customPartnerLabelProgress,
-          _defaultProgressPartnerLabel,
+    return _applyCustomFields(
+      custom: template?.customProgressFields,
+      extra: extra,
+      builtIn: <ExportMetadataField>[
+        ExportMetadataField(
+          id: 'partner',
+          label: _resolveText(
+            template?.customPartnerLabelProgress,
+            _defaultProgressPartnerLabel,
+          ),
+          value: settings.trainingPartner,
         ),
-        value: settings.trainingPartner,
-      ),
-      ExportMetadataField(
-        id: 'period',
-        label: _resolveText(
-          template?.customPeriodLabel,
-          _defaultPeriodLabel,
+        ExportMetadataField(
+          id: 'period',
+          label: _resolveText(
+            template?.customPeriodLabel,
+            _defaultPeriodLabel,
+          ),
+          value: periodStartText,
+          isRange: true,
+          rangeConnector: 'To',
+          endValue: periodEndText,
         ),
-        value: periodStartText,
-        isRange: true,
-        rangeConnector: 'To',
-        endValue: periodEndText,
-      ),
-      ExportMetadataField(
-        id: 'department',
-        label: _resolveText(
-          template?.customDepartmentLabel,
-          _defaultDepartmentLabel,
+        ExportMetadataField(
+          id: 'department',
+          label: _resolveText(
+            template?.customDepartmentLabel,
+            _defaultDepartmentLabel,
+          ),
+          value: settings.departmentAssigned,
         ),
-        value: settings.departmentAssigned,
-      ),
-      ExportMetadataField(
-        id: 'week',
-        label: _resolveText(
-          template?.customWeekLabelProgress,
-          _defaultProgressWeekLabel,
+        ExportMetadataField(
+          id: 'week',
+          label: _resolveText(
+            template?.customWeekLabelProgress,
+            _defaultProgressWeekLabel,
+          ),
+          value: weekValue,
         ),
-        value: weekValue,
-      ),
-      ...extra,
-    ]);
+      ],
+    );
+  }
+
+  /// Uses the template's own list of lines when it has one, filling built-in
+  /// lines with the values just computed for this report.
+  static List<ExportMetadataField> _applyCustomFields({
+    required List<ExportMetadataField>? custom,
+    required List<ExportMetadataField> builtIn,
+    required List<ExportMetadataField> extra,
+  }) {
+    if (custom == null) {
+      return List<ExportMetadataField>.unmodifiable(
+        <ExportMetadataField>[...builtIn, ...extra],
+      );
+    }
+    final computed = <String, ExportMetadataField>{
+      for (final field in builtIn) field.id: field,
+    };
+    return List<ExportMetadataField>.unmodifiable(
+      custom.map((field) {
+        final source = computed[field.id];
+        if (source == null) return field;
+        return field.copyWith(value: source.value, endValue: source.endValue);
+      }),
+    );
   }
 
   static List<ExportSignatory> _buildAttendanceSignatories(

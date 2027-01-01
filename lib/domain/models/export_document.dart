@@ -312,6 +312,8 @@ class ExportTemplate {
     this.customAttendanceSignatories,
     this.customProgressSignatories,
     this.extraMetadataFields = const <ExportMetadataField>[],
+    this.customAttendanceFields,
+    this.customProgressFields,
     this.defaultFooterNote,
   });
 
@@ -335,6 +337,11 @@ class ExportTemplate {
   final List<ExportSignatory>? customAttendanceSignatories;
   final List<ExportSignatory>? customProgressSignatories;
   final List<ExportMetadataField> extraMetadataFields;
+
+  /// Full list of lines above the table, in order, when customized. Lines with
+  /// a built-in id (such as `partner` or `period`) still fill in automatically.
+  final List<ExportMetadataField>? customAttendanceFields;
+  final List<ExportMetadataField>? customProgressFields;
   final String? defaultFooterNote;
 
   bool get hasCustomizations {
@@ -371,7 +378,7 @@ class ExportTemplate {
       return true;
     }
     if (extraMetadataFields.isNotEmpty) return true;
-    return false;
+    return customAttendanceFields != null || customProgressFields != null;
   }
 
   ExportTemplate copyWith({
@@ -396,6 +403,8 @@ class ExportTemplate {
     List<ExportSignatory>? customAttendanceSignatories,
     List<ExportSignatory>? customProgressSignatories,
     List<ExportMetadataField>? extraMetadataFields,
+    List<ExportMetadataField>? customAttendanceFields,
+    List<ExportMetadataField>? customProgressFields,
     String? defaultFooterNote,
   }) {
     return ExportTemplate(
@@ -429,6 +438,9 @@ class ExportTemplate {
       customProgressSignatories:
           customProgressSignatories ?? this.customProgressSignatories,
       extraMetadataFields: extraMetadataFields ?? this.extraMetadataFields,
+      customAttendanceFields:
+          customAttendanceFields ?? this.customAttendanceFields,
+      customProgressFields: customProgressFields ?? this.customProgressFields,
       defaultFooterNote: defaultFooterNote ?? this.defaultFooterNote,
     );
   }
@@ -460,6 +472,12 @@ class ExportTemplate {
           .toList(growable: false),
       'extraMetadataFields': extraMetadataFields
           .map((e) => e.toMap())
+          .toList(growable: false),
+      'customAttendanceFields': customAttendanceFields
+          ?.map((e) => e.toMap())
+          .toList(growable: false),
+      'customProgressFields': customProgressFields
+          ?.map((e) => e.toMap())
           .toList(growable: false),
       'defaultFooterNote': defaultFooterNote,
     };
@@ -517,6 +535,16 @@ class ExportTemplate {
           : List<ExportSignatory>.unmodifiable(progressSignatories),
       extraMetadataFields:
           List<ExportMetadataField>.unmodifiable(metadata),
+      customAttendanceFields: map['customAttendanceFields'] is List
+          ? List<ExportMetadataField>.unmodifiable(
+              _readMetadataList(map['customAttendanceFields']),
+            )
+          : null,
+      customProgressFields: map['customProgressFields'] is List
+          ? List<ExportMetadataField>.unmodifiable(
+              _readMetadataList(map['customProgressFields']),
+            )
+          : null,
       defaultFooterNote: _readNullableString(map['defaultFooterNote']),
     );
   }
@@ -1116,6 +1144,12 @@ class ExportDocument {
       customProgressSignatories: !isAttendance && signatories != null
           ? List<ExportSignatory>.unmodifiable(signatories)
           : null,
+      customAttendanceFields: isAttendance
+          ? List<ExportMetadataField>.unmodifiable(first.metadataFields)
+          : null,
+      customProgressFields: isAttendance
+          ? null
+          : List<ExportMetadataField>.unmodifiable(first.metadataFields),
       defaultFooterNote: _nonEmptyOrNull(first.footerNote),
     );
   }

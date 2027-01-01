@@ -3,12 +3,11 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/export_document.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/minimal_components.dart';
+import 'export_page_editor.dart';
 import 'export_style_section.dart';
-import 'export_table_section.dart';
 
-/// Full-screen interactive Export Editor allowing users to freely customize any
-/// text, metadata field, table header/cell/row, signatory, footer note, sheet,
-/// or page style before exporting as PDF or editable Word (.docx).
+/// Full-screen export editor: the report is shown as a page, and every text on
+/// it is a box the user taps and types in before exporting as PDF or Word.
 class ExportEditorScreen extends StatefulWidget {
   const ExportEditorScreen({
     super.key,
@@ -19,9 +18,8 @@ class ExportEditorScreen extends StatefulWidget {
     required this.onSharePdf,
     required this.onShareDocx,
     required this.onSaveDraft,
-    this.onDiscardDraft,
     required this.onSaveTemplate,
-    this.hasSavedDraft = false,
+    this.currentTemplate,
     this.hasCustomTemplate = false,
     this.allowMultiSheet = false,
   });
@@ -33,9 +31,10 @@ class ExportEditorScreen extends StatefulWidget {
   final Future<void> Function(ExportDocument doc) onSharePdf;
   final Future<void> Function(ExportDocument doc) onShareDocx;
   final Future<void> Function(ExportDocument doc) onSaveDraft;
-  final Future<void> Function()? onDiscardDraft;
   final Future<void> Function(ExportTemplate template) onSaveTemplate;
-  final bool hasSavedDraft;
+
+  /// The template saved so far, so saving one report type keeps the other's.
+  final ExportTemplate? Function()? currentTemplate;
   final bool hasCustomTemplate;
   final bool allowMultiSheet;
 
@@ -43,748 +42,665 @@ class ExportEditorScreen extends StatefulWidget {
   State<ExportEditorScreen> createState() => _ExportEditorScreenState();
 }
 
-class _ExportEditorScreenState extends State<ExportEditorScreen>
-    with SingleTickerProviderStateMixin {
+class _ExportEditorScreenState extends State<ExportEditorScreen> {
+  static const int _maxUndoSteps = 50;
+
   late ExportDocument _document;
-  late final TabController _tabController;
-  int _activeSheetIndex = 0;
+  int _sheetIndex = 0;
   bool _dirty = false;
   bool _isBusy = false;
-  int _formRevision = 0;
+
+  /// Bumped when text is replaced from outside the boxes (undo, start over).
+  int _revision = 0;
+  ExportPageFocus? _focus;
+  String? _pendingFocusBoxId;
+
+  final List<({ExportDocument document, int sheetIndex})> _undo =
+      <({ExportDocument document, int sheetIndex})>[];
+
+  /// Box of the latest undo step; typing on in the same box extends that step.
+  String? _undoBoxId;
 
   @override
   void initState() {
     super.initState();
-    _document = widget.initialDocument;
-    if (_document.sheets.isEmpty) {
-      _document = _document.copyWith(
-        sheets: <ExportSheet>[widget.buildBlankSheet('Sheet 1')],
-      );
-    }
-    _tabController = TabController(length: 4, vsync: this);
+    _document = _prepare(widget.initialDocument);
   }
 
   @override
   void didUpdateWidget(covariant ExportEditorScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.initialDocument, widget.initialDocument)) {
-      _document = widget.initialDocument;
-      if (_document.sheets.isEmpty) {
-        _document = _document.copyWith(
-          sheets: <ExportSheet>[widget.buildBlankSheet('Sheet 1')],
-        );
-      }
-      _activeSheetIndex = 0;
+      _document = _prepare(widget.initialDocument);
+      _sheetIndex = 0;
       _dirty = false;
-      _formRevision += 1;
+      _undo.clear();
+      _undoBoxId = null;
+      _revision += 1;
     }
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
-  int get _safeIndex {
-    if (_document.sheets.isEmpty) return 0;
-    if (_activeSheetIndex < 0) return 0;
-    if (_activeSheetIndex >= _document.sheets.length) {
-      return _document.sheets.length - 1;
+  /// Guarantees at least one sheet and unique ids, which the page relies on to
+  /// tell its boxes apart (older drafts may contain repeated ids).
+  ExportDocument _prepare(ExportDocument document) {
+    final sheets = document.sheets.isEmpty
+        ? <ExportSheet>[widget.buildBlankSheet('Sheet 1')]
+        : document.sheets;
+    List<T> unique<T>(
+      List<T> items,
+      String Function(T item) idOf,
+      T Function(T item, String id) withId,
+    ) {
+      final used = <String>{};
+      return <T>[
+        for (var i = 0; i < items.length; i++)
+          if (idOf(items[i]).isNotEmpty && used.add(idOf(items[i])))
+            items[i]
+          else
+            withId(items[i], _newId('item_$i')),
+      ];
     }
-    return _activeSheetIndex;
-  }
 
-  ExportSheet get _activeSheet => _document.sheets[_safeIndex];
-
-  Key _fieldKey(ExportSheet sheet, String name) {
-    return ValueKey<String>(
-      '${sheet.id}:$_safeIndex:$_formRevision:$name',
+    return document.copyWith(
+      sheets: unique<ExportSheet>(
+        <ExportSheet>[
+          for (final sheet in sheets)
+            sheet.copyWith(
+              metadataFields: unique<ExportMetadataField>(
+                sheet.metadataFields,
+                (e) => e.id,
+                (e, id) => e.copyWith(id: id),
+              ),
+              attendanceRows: unique<ExportAttendanceRow>(
+                sheet.attendanceRows,
+                (e) => e.id,
+                (e, id) => e.copyWith(id: id),
+              ),
+              progressRows: unique<ExportProgressRow>(
+                sheet.progressRows,
+                (e) => e.id,
+                (e, id) => e.copyWith(id: id),
+              ),
+              signatories: unique<ExportSignatory>(
+                sheet.signatories,
+                (e) => e.id,
+                (e, id) => e.copyWith(id: id),
+              ),
+            ),
+        ],
+        (e) => e.id,
+        (e, id) => e.copyWith(id: id),
+      ),
     );
   }
 
-  void _updateDocument(ExportDocument next, {bool dirty = true}) {
+  static int _idCounter = 0;
+
+  static String _newId(String prefix) =>
+      '${prefix}_${DateTime.now().microsecondsSinceEpoch}_${_idCounter++}';
+
+  ExportSheet get _sheet => _document.sheets[_sheetIndex];
+
+  bool get _isAttendance => _document.kind == ExportReportKind.dailyAttendance;
+
+  // ---------------------------------------------------------------------------
+  // Editing and undo
+  // ---------------------------------------------------------------------------
+
+  void _rememberForUndo({String? boxId}) {
+    if (boxId != null && boxId == _undoBoxId) return;
+    _undo.add((document: _document, sheetIndex: _sheetIndex));
+    if (_undo.length > _maxUndoSteps) _undo.removeAt(0);
+    _undoBoxId = boxId;
+  }
+
+  void _replaceSheet(ExportSheet sheet) {
+    final sheets = List<ExportSheet>.of(_document.sheets);
+    sheets[_sheetIndex] = sheet;
+    _document = _document.copyWith(sheets: sheets);
+    _dirty = true;
+  }
+
+  void _handleTyping(ExportSheet sheet, String boxId) {
     setState(() {
-      _document = next;
-      if (dirty) _dirty = true;
+      _rememberForUndo(boxId: boxId);
+      _replaceSheet(sheet);
     });
   }
 
-  void _updateSheet(ExportSheet updated) {
-    final sheets = List<ExportSheet>.from(_document.sheets);
-    final index = _safeIndex;
-    sheets[index] = updated;
-    _updateDocument(_document.copyWith(sheets: sheets));
-  }
-
-  void _updateActiveSheet(ExportSheet Function(ExportSheet sheet) transform) {
-    _updateSheet(transform(_activeSheet));
-  }
-
-  Future<void> _runGuarded(Future<void> Function() action) async {
+  /// Applies an add, move, or delete, optionally moving focus to [focusBoxId].
+  void _editSheet(ExportSheet sheet, {String? focusBoxId}) {
     if (_isBusy) return;
-    setState(() => _isBusy = true);
-    try {
-      await action();
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Unable to complete action: $error')),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isBusy = false);
-      }
-    }
-  }
-
-  void _handleReset() {
-    if (_isBusy) return;
-    final auto = widget.buildAutoDocument();
-    final sheets = auto.sheets.isNotEmpty
-        ? auto.sheets
-        : <ExportSheet>[widget.buildBlankSheet('Sheet 1')];
     setState(() {
-      _document = auto.copyWith(sheets: sheets);
-      _activeSheetIndex = 0;
-      _dirty = false;
-      _formRevision += 1;
+      _rememberForUndo();
+      _replaceSheet(sheet);
+    });
+    if (focusBoxId != null) _focusWhenBuilt(focusBoxId);
+  }
+
+  void _focusWhenBuilt(String boxId) {
+    _pendingFocusBoxId = boxId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingFocusBoxId = null;
     });
   }
 
-  Future<void> _handleSave() async {
-    if (_isBusy) return;
-    setState(() => _isBusy = true);
-    try {
-      await widget.onSaveDraft(_document);
-      if (mounted) {
-        setState(() => _dirty = false);
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Unable to save draft: $error')),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isBusy = false);
-      }
+  void _handleUndo() {
+    if (_undo.isEmpty || _isBusy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      final step = _undo.removeLast();
+      _document = step.document;
+      _sheetIndex = step.sheetIndex;
+      _undoBoxId = null;
+      _dirty = true;
+      _revision += 1;
+    });
+  }
+
+  void _handleFocus(ExportPageFocus focus, bool focused) {
+    if (!mounted) return;
+    if (focused) {
+      setState(() => _focus = focus);
+    } else if (_focus?.boxId == focus.boxId) {
+      setState(() => _focus = null);
     }
   }
 
-  void _handleResetStyle() {
+  void _handleStyle(ExportStyle style, {String? undoId}) {
     if (_isBusy) return;
-    final autoStyle = widget.buildAutoDocument().style;
     setState(() {
-      _document = _document.copyWith(style: autoStyle);
+      _rememberForUndo(boxId: undoId);
+      _document = _document.copyWith(style: style);
       _dirty = true;
     });
   }
 
-  void _handleSaveTemplate() {
+  void _handleStartOver() {
     if (_isBusy) return;
-    final template = _document.extractTemplate();
-    _runGuarded(() => widget.onSaveTemplate(template));
+    setState(() {
+      _rememberForUndo();
+      _document = _prepare(widget.buildAutoDocument());
+      _sheetIndex = 0;
+      _focus = null;
+      _dirty = true;
+      _revision += 1;
+    });
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Everything is back to your tracked logs.'),
+          action: SnackBarAction(label: 'Undo', onPressed: _handleUndo),
+        ),
+      );
   }
 
   // ---------------------------------------------------------------------------
-  // Multi-sheet operations
+  // Lines, rows, and signatures
+  // ---------------------------------------------------------------------------
+
+  /// Adds a line, row, or signature after [afterId], or at the end.
+  void _addItem(ExportPageItem type, {String? afterId}) {
+    final sheet = _sheet;
+    switch (type) {
+      case ExportPageItem.field:
+        final item = ExportMetadataField(id: _newId('meta'), label: '');
+        _editSheet(
+          sheet.copyWith(
+            metadataFields: _insertAfter<ExportMetadataField>(
+              sheet.metadataFields,
+              item,
+              (e) => e.id == afterId,
+            ),
+          ),
+          focusBoxId: ExportPageEditor.firstBoxOfField(item.id),
+        );
+      case ExportPageItem.row:
+        final id = _newId('row');
+        _editSheet(
+          _isAttendance
+              ? sheet.copyWith(
+                  attendanceRows: _insertAfter<ExportAttendanceRow>(
+                    sheet.attendanceRows,
+                    ExportAttendanceRow(id: id),
+                    (e) => e.id == afterId,
+                  ),
+                )
+              : sheet.copyWith(
+                  progressRows: _insertAfter<ExportProgressRow>(
+                    sheet.progressRows,
+                    ExportProgressRow(id: id),
+                    (e) => e.id == afterId,
+                  ),
+                ),
+          focusBoxId: ExportPageEditor.firstBoxOfRow(id),
+        );
+      case ExportPageItem.signatory:
+        final item = ExportSignatory(
+          id: _newId('sig'),
+          heading: '',
+          roleLabel: '',
+        );
+        _editSheet(
+          sheet.copyWith(
+            signatories: _insertAfter<ExportSignatory>(
+              sheet.signatories,
+              item,
+              (e) => e.id == afterId,
+            ),
+          ),
+          focusBoxId: ExportPageEditor.firstBoxOfSignatory(item.id),
+        );
+      case ExportPageItem.text || ExportPageItem.total:
+        break;
+    }
+  }
+
+  static List<T> _insertAfter<T>(
+    List<T> items,
+    T item,
+    bool Function(T item) isAnchor,
+  ) {
+    final anchor = items.indexWhere(isAnchor);
+    return List<T>.of(items)
+      ..insert(anchor < 0 ? items.length : anchor + 1, item);
+  }
+
+  int _itemIndex(ExportPageFocus focus) => switch (focus.item) {
+        ExportPageItem.field =>
+          _sheet.metadataFields.indexWhere((e) => e.id == focus.itemId),
+        ExportPageItem.row => _isAttendance
+            ? _sheet.attendanceRows.indexWhere((e) => e.id == focus.itemId)
+            : _sheet.progressRows.indexWhere((e) => e.id == focus.itemId),
+        ExportPageItem.signatory =>
+          _sheet.signatories.indexWhere((e) => e.id == focus.itemId),
+        ExportPageItem.text || ExportPageItem.total => -1,
+      };
+
+  int _itemCount(ExportPageItem type) => switch (type) {
+        ExportPageItem.field => _sheet.metadataFields.length,
+        ExportPageItem.row => _isAttendance
+            ? _sheet.attendanceRows.length
+            : _sheet.progressRows.length,
+        ExportPageItem.signatory => _sheet.signatories.length,
+        ExportPageItem.text || ExportPageItem.total => 0,
+      };
+
+  void _moveOrDelete(ExportPageFocus focus, {int? moveBy}) {
+    final index = _itemIndex(focus);
+    if (index < 0) return;
+    List<T> change<T>(List<T> items) {
+      final next = List<T>.of(items);
+      final item = next.removeAt(index);
+      if (moveBy != null) {
+        next.insert((index + moveBy).clamp(0, next.length).toInt(), item);
+      }
+      return next;
+    }
+
+    final sheet = _sheet;
+    final updated = switch (focus.item) {
+      ExportPageItem.field =>
+        sheet.copyWith(metadataFields: change(sheet.metadataFields)),
+      ExportPageItem.row => _isAttendance
+          ? sheet.copyWith(attendanceRows: change(sheet.attendanceRows))
+          : sheet.copyWith(progressRows: change(sheet.progressRows)),
+      ExportPageItem.signatory =>
+        sheet.copyWith(signatories: change(sheet.signatories)),
+      ExportPageItem.text || ExportPageItem.total => sheet,
+    };
+    if (moveBy == null) {
+      FocusScope.of(context).unfocus();
+      _focus = null;
+    }
+    // A moved signature can land in another pair, which rebuilds its boxes.
+    _editSheet(updated, focusBoxId: moveBy == null ? null : focus.boxId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sheets
   // ---------------------------------------------------------------------------
 
   void _selectSheet(int index) {
-    if (index < 0 || index >= _document.sheets.length) return;
-    if (index == _safeIndex) return;
+    if (index == _sheetIndex) return;
+    FocusScope.of(context).unfocus();
     setState(() {
-      _activeSheetIndex = index;
-      _formRevision += 1;
+      _sheetIndex = index;
+      _focus = null;
+      _undoBoxId = null;
+    });
+  }
+
+  void _changeSheets(List<ExportSheet> sheets, int nextIndex) {
+    if (_isBusy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _rememberForUndo();
+      _document = _document.copyWith(sheets: sheets);
+      _sheetIndex = nextIndex;
+      _focus = null;
+      _dirty = true;
     });
   }
 
   void _addSheet() {
-    if (_isBusy) return;
-    final label = 'Sheet ${_document.sheets.length + 1}';
-    final blank = widget.buildBlankSheet(label);
-    final sheets = List<ExportSheet>.from(_document.sheets)..add(blank);
-    setState(() {
-      _document = _document.copyWith(sheets: sheets);
-      _activeSheetIndex = sheets.length - 1;
-      _dirty = true;
-      _formRevision += 1;
-    });
+    final sheets = _document.sheets;
+    final blank = widget.buildBlankSheet('Sheet ${sheets.length + 1}');
+    _changeSheets(
+      <ExportSheet>[...sheets, blank.copyWith(id: _newId('sheet'))],
+      sheets.length,
+    );
   }
 
   void _duplicateSheet() {
-    if (_isBusy || _document.sheets.length <= 1) return;
-    final source = _activeSheet;
-    final stamp = DateTime.now().microsecondsSinceEpoch.toString();
-    final copy = source.copyWith(
-      id: '${source.id}_copy_$stamp',
-      sheetTabLabel: '${source.sheetTabLabel} (Copy)',
-      metadataFields: source.metadataFields
-          .map((field) => field.copyWith(id: '${field.id}_copy_$stamp'))
-          .toList(growable: false),
-      signatories: source.signatories
-          .map((item) => item.copyWith(id: '${item.id}_copy_$stamp'))
-          .toList(growable: false),
-      attendanceRows: source.attendanceRows
-          .map((row) => row.copyWith(id: '${row.id}_copy_$stamp'))
-          .toList(growable: false),
-      progressRows: source.progressRows
-          .map((row) => row.copyWith(id: '${row.id}_copy_$stamp'))
-          .toList(growable: false),
+    final copy = _sheet.copyWith(
+      id: _newId('sheet'),
+      sheetTabLabel: '${_sheet.sheetTabLabel} (Copy)',
     );
-    final sheets = List<ExportSheet>.from(_document.sheets)..add(copy);
-    setState(() {
-      _document = _document.copyWith(sheets: sheets);
-      _activeSheetIndex = sheets.length - 1;
-      _dirty = true;
-      _formRevision += 1;
-    });
+    _changeSheets(
+      List<ExportSheet>.of(_document.sheets)..insert(_sheetIndex + 1, copy),
+      _sheetIndex + 1,
+    );
   }
 
   void _deleteSheet() {
-    if (_isBusy || _document.sheets.length <= 1) return;
-    final index = _safeIndex;
-    final sheets = List<ExportSheet>.from(_document.sheets)..removeAt(index);
-    var nextIndex = index;
-    if (nextIndex >= sheets.length) nextIndex = sheets.length - 1;
-    setState(() {
-      _document = _document.copyWith(sheets: sheets);
-      _activeSheetIndex = nextIndex;
-      _dirty = true;
-      _formRevision += 1;
-    });
+    if (_document.sheets.length <= 1) return;
+    final sheets = List<ExportSheet>.of(_document.sheets)
+      ..removeAt(_sheetIndex);
+    _changeSheets(sheets, _sheetIndex.clamp(0, sheets.length - 1).toInt());
   }
 
   // ---------------------------------------------------------------------------
-  // Metadata field operations
+  // Saving and exporting
   // ---------------------------------------------------------------------------
 
-  void _addMetadataField() {
-    if (_isBusy) return;
-    final stamp = DateTime.now().microsecondsSinceEpoch.toString();
-    _updateActiveSheet((sheet) {
-      final fields = List<ExportMetadataField>.from(sheet.metadataFields)
-        ..add(
-          ExportMetadataField(
-            id: 'meta_${stamp}_${sheet.metadataFields.length}',
-            label: 'New Field',
-          ),
-        );
-      return sheet.copyWith(metadataFields: fields);
-    });
+  Future<bool> _runGuarded(Future<void> Function() action) async {
+    if (_isBusy) return false;
+    setState(() => _isBusy = true);
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      if (mounted) _showMessage('Unable to complete action: $error');
+      return false;
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
   }
 
-  void _updateMetadataField(
-    String fieldId,
-    ExportMetadataField Function(ExportMetadataField field) transform,
-  ) {
-    _updateActiveSheet((sheet) {
-      final fields = List<ExportMetadataField>.from(sheet.metadataFields);
-      final index = fields.indexWhere((field) => field.id == fieldId);
-      if (index < 0) return sheet;
-      fields[index] = transform(fields[index]);
-      return sheet.copyWith(metadataFields: fields);
-    });
+  void _showMessage(String text) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  void _moveMetadataField(int index, int delta) {
-    _updateActiveSheet((sheet) {
-      final fields = List<ExportMetadataField>.from(sheet.metadataFields);
-      final target = index + delta;
-      if (index < 0 ||
-          index >= fields.length ||
-          target < 0 ||
-          target >= fields.length) {
-        return sheet;
-      }
-      final item = fields.removeAt(index);
-      fields.insert(target, item);
-      return sheet.copyWith(metadataFields: fields);
-    });
+  Future<bool> _handleSave() async {
+    final saving = _document;
+    final saved = await _runGuarded(() => widget.onSaveDraft(saving));
+    if (saved && mounted) {
+      setState(() => _dirty = !identical(saving, _document));
+      _showMessage('Saved.');
+    }
+    return saved;
   }
 
-  void _deleteMetadataField(int index) {
-    _updateActiveSheet((sheet) {
-      final fields = List<ExportMetadataField>.from(sheet.metadataFields);
-      if (index < 0 || index >= fields.length) return sheet;
-      fields.removeAt(index);
-      return sheet.copyWith(metadataFields: fields);
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Signatory operations
-  // ---------------------------------------------------------------------------
-
-  void _addSignatory() {
-    if (_isBusy) return;
-    final stamp = DateTime.now().microsecondsSinceEpoch.toString();
-    _updateActiveSheet((sheet) {
-      final next = List<ExportSignatory>.from(sheet.signatories)
-        ..add(
-          ExportSignatory(
-            id: 'sig_${stamp}_${sheet.signatories.length}',
-            heading: 'Signed by:',
-            roleLabel: '',
-          ),
-        );
-      return sheet.copyWith(signatories: next);
-    });
-  }
-
-  void _addSignatoryPreset({
-    required String heading,
-    required String roleLabel,
-    required bool useTraineeName,
-  }) {
-    if (_isBusy) return;
-    final stamp = DateTime.now().microsecondsSinceEpoch.toString();
-    _updateActiveSheet((sheet) {
-      final next = List<ExportSignatory>.from(sheet.signatories)
-        ..add(
-          ExportSignatory(
-            id: 'sig_${stamp}_${sheet.signatories.length}',
-            heading: heading,
-            name: useTraineeName ? sheet.effectiveSingleLineName : '',
-            roleLabel: roleLabel,
-            subLabel: 'Signature over Printed Name',
-          ),
-        );
-      return sheet.copyWith(signatories: next);
-    });
-  }
-
-  void _updateSignatory(
-    String signatoryId,
-    ExportSignatory Function(ExportSignatory item) transform,
-  ) {
-    _updateActiveSheet((sheet) {
-      final items = List<ExportSignatory>.from(sheet.signatories);
-      final index = items.indexWhere((item) => item.id == signatoryId);
-      if (index < 0) return sheet;
-      items[index] = transform(items[index]);
-      return sheet.copyWith(signatories: items);
-    });
-  }
-
-  void _moveSignatory(int index, int delta) {
-    _updateActiveSheet((sheet) {
-      final items = List<ExportSignatory>.from(sheet.signatories);
-      final target = index + delta;
-      if (index < 0 ||
-          index >= items.length ||
-          target < 0 ||
-          target >= items.length) {
-        return sheet;
-      }
-      final item = items.removeAt(index);
-      items.insert(target, item);
-      return sheet.copyWith(signatories: items);
-    });
-  }
-
-  void _deleteSignatory(int index) {
-    _updateActiveSheet((sheet) {
-      final items = List<ExportSignatory>.from(sheet.signatories);
-      if (index < 0 || index >= items.length) return sheet;
-      items.removeAt(index);
-      return sheet.copyWith(signatories: items);
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Shared UI helpers
-  // ---------------------------------------------------------------------------
-
-  Widget _buildTextField({
-    required BuildContext context,
-    required Key key,
-    required String initialValue,
-    required String label,
-    required ValueChanged<String> onChanged,
-    bool multiline = false,
-    int minLines = 1,
-    int maxLines = 1,
-    TextInputType? keyboardType,
-  }) {
-    final p = context.palette;
-    return TextFormField(
-      key: key,
-      initialValue: initialValue,
-      onChanged: onChanged,
-      keyboardType: multiline ? TextInputType.multiline : keyboardType,
-      minLines: multiline ? minLines : 1,
-      maxLines: multiline ? maxLines : 1,
-      textInputAction:
-          multiline ? TextInputAction.newline : TextInputAction.done,
-      style: TextStyle(
-        fontFamily: 'PlusJakartaSans',
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        color: p.primaryText,
-      ),
-      decoration: InputDecoration(
-        labelText: label,
-        filled: true,
-        fillColor: p.surfaceSecondary,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 12,
-        ),
-        labelStyle: TextStyle(
-          fontFamily: 'PlusJakartaSans',
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: p.textSecondary,
-        ),
-        floatingLabelStyle: TextStyle(
-          fontFamily: 'PlusJakartaSans',
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: p.accentDark,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: p.border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: p.border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: p.accentDark, width: 1.5),
-        ),
-      ),
+  Future<void> _handleSaveTemplate() async {
+    final template = _document.extractTemplate(
+      existing: widget.currentTemplate?.call(),
     );
+    final saved = await _runGuarded(() => widget.onSaveTemplate(template));
+    if (saved && mounted) {
+      _showMessage('Saved. New exports will start from this layout.');
+    }
   }
 
-  Widget _buildToggleRow({
-    required BuildContext context,
-    required String label,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-    Key? toggleKey,
-  }) {
-    final p = context.palette;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: p.primaryText,
-              ),
-            ),
+  Future<void> _confirmLeave() async {
+    final choice = await showDialog<_LeaveChoice>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Save your changes?'),
+        content: const Text(
+          'Your changes to this page have not been saved yet.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context, _LeaveChoice.discard),
+            child: const Text('Discard'),
           ),
-          MinimalToggle(
-            key: toggleKey,
-            value: value,
-            onChanged: onChanged,
+          FilledButton(
+            onPressed: () => Navigator.pop(context, _LeaveChoice.save),
+            child: const Text('Save changes'),
           ),
         ],
       ),
     );
+    if (choice == null || !mounted) return;
+    if (choice == _LeaveChoice.save && !await _handleSave()) return;
+    if (!mounted) return;
+    setState(() => _dirty = false);
+    // Leave after this frame, once PopScope has picked up the change above.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
   }
 
-  Widget _buildCardIconButton({
-    required BuildContext context,
-    required String tooltip,
-    required IconData icon,
-    required VoidCallback? onPressed,
-  }) {
-    final p = context.palette;
-    return IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(
-        icon,
-        size: 20,
-        color: onPressed == null ? p.border : p.textTertiary,
-      ),
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-      padding: EdgeInsets.zero,
-    );
-  }
-
-  Widget _buildActionButton({
-    required BuildContext context,
-    required String label,
-    required IconData icon,
-    required VoidCallback? onPressed,
-    Key? key,
-  }) {
-    final p = context.palette;
-    return OutlinedButton.icon(
-      key: key,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: p.accentDark,
-        backgroundColor: p.surfaceSecondary,
-        disabledForegroundColor: p.textTertiary,
-        minimumSize: const Size(double.infinity, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        side: BorderSide(color: p.border),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        textStyle: const TextStyle(
-          fontFamily: 'PlusJakartaSans',
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Screen chrome
-  // ---------------------------------------------------------------------------
-
-  Widget _buildInfoBanner(BuildContext context) {
-    final p = context.palette;
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: p.lightAccent,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: p.border),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.info_outline_rounded, size: 16, color: p.accentDark),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Edits only affect this export and never alter tracked OJT logs.',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: p.textSecondary,
+  Future<void> _openPageSetup() async {
+    FocusScope.of(context).unfocus();
+    _undoBoxId = null;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: context.palette.background,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, refresh) => FractionallySizedBox(
+          heightFactor: 0.85,
+          child: Column(
+            children: <Widget>[
+              const SizedBox(height: 10),
+              const MinimalSheetHandle(),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      _handleStartOver();
+                    },
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: const Text('Start over'),
+                  ),
+                ),
               ),
-            ),
+              Expanded(
+                child: ExportStyleSection(
+                  kind: _document.kind,
+                  style: _document.style,
+                  hasCustomTemplate: widget.hasCustomTemplate,
+                  onChanged: (style) {
+                    _handleStyle(style, undoId: 'page-setup');
+                    refresh(() {});
+                  },
+                  onResetStyle: () {
+                    _handleStyle(
+                      widget.buildAutoDocument().style,
+                      undoId: 'page-setup',
+                    );
+                    refresh(() {});
+                  },
+                  onSaveAsTemplate: () {
+                    Navigator.pop(sheetContext);
+                    _handleSaveTemplate();
+                  },
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
+    _undoBoxId = null;
   }
 
-  Widget _buildMultiSheetBar(BuildContext context) {
+  // ---------------------------------------------------------------------------
+  // Screen
+  // ---------------------------------------------------------------------------
+
+  Widget _buildSheetBar(BuildContext context) {
     final p = context.palette;
     final sheets = _document.sheets;
-    final canManageSheets = sheets.length > 1 && !_isBusy;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.only(left: 12, right: 4),
       decoration: BoxDecoration(
         color: p.background,
-        border: Border(
-          bottom: BorderSide(color: p.border),
-        ),
+        border: Border(bottom: BorderSide(color: p.border)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: <Widget>[
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: <Widget>[
-                for (var index = 0; index < sheets.length; index += 1) ...<Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(sheets[index].sheetTabLabel),
-                      selected: index == _safeIndex,
-                      showCheckmark: false,
-                      onSelected: _isBusy
-                          ? null
-                          : (_) => _selectSheet(index),
-                      labelStyle: TextStyle(
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  for (var i = 0; i < sheets.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(sheets[i].sheetTabLabel),
+                        selected: i == _sheetIndex,
+                        showCheckmark: false,
+                        onSelected: _isBusy ? null : (_) => _selectSheet(i),
+                        labelStyle: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: i == _sheetIndex ? p.onAccent : p.primaryText,
+                        ),
+                        selectedColor: p.accent,
+                        backgroundColor: p.surfaceSecondary,
+                        side: BorderSide(
+                          color: i == _sheetIndex ? p.accent : p.border,
+                        ),
+                      ),
+                    ),
+                  ActionChip(
+                    label: Text(
+                      '+ Sheet',
+                      style: TextStyle(
                         fontFamily: 'PlusJakartaSans',
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: index == _safeIndex
-                            ? p.onAccent
-                            : p.primaryText,
-                      ),
-                      selectedColor: p.accent,
-                      backgroundColor: p.surfaceSecondary,
-                      disabledColor: p.surfaceSecondary,
-                      side: BorderSide(
-                        color: index == _safeIndex ? p.accent : p.border,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        color: p.accentDark,
                       ),
                     ),
+                    onPressed: _isBusy ? null : _addSheet,
+                    backgroundColor: p.background,
+                    side: BorderSide(color: p.border),
                   ),
                 ],
-                ActionChip(
-                  avatar: Icon(
-                    Icons.add_rounded,
-                    size: 16,
-                    color: p.accentDark,
-                  ),
-                  label: Text(
-                    '+ Sheet',
-                    style: TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: p.accentDark,
-                    ),
-                  ),
-                  onPressed: _isBusy ? null : _addSheet,
-                  backgroundColor: p.background,
-                  side: BorderSide(color: p.border),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: canManageSheets ? _duplicateSheet : null,
-                icon: const Icon(Icons.copy_rounded, size: 15),
-                label: const Text('Duplicate'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  textStyle: const TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: canManageSheets ? _deleteSheet : null,
-                icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                label: const Text('Delete'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  textStyle: const TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
+          IconButton(
+            tooltip: 'Duplicate sheet',
+            onPressed: _isBusy ? null : _duplicateSheet,
+            icon: const Icon(Icons.copy_rounded, size: 18),
+          ),
+          IconButton(
+            tooltip: 'Delete sheet',
+            onPressed: _isBusy || sheets.length <= 1 ? null : _deleteSheet,
+            icon: const Icon(Icons.delete_outline_rounded, size: 20),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildBottomBar(BuildContext context) {
+  Widget _bar(BuildContext context, {required Widget child}) {
     final p = context.palette;
     return Container(
       decoration: BoxDecoration(
         color: p.background,
-        border: Border(
-          top: BorderSide(color: p.border),
-        ),
+        border: Border(top: BorderSide(color: p.border)),
       ),
-      child: SafeArea(
-        top: false,
+      child: SafeArea(top: false, child: child),
+    );
+  }
+
+  /// Shown above the keyboard while typing, in place of the export buttons.
+  Widget _buildTypingBar(BuildContext context, ExportPageFocus focus) {
+    final index = _itemIndex(focus);
+    final count = _itemCount(focus.item);
+    final noun = switch (focus.item) {
+      ExportPageItem.field => 'line',
+      ExportPageItem.row => 'row',
+      ExportPageItem.signatory => 'signature',
+      ExportPageItem.text || ExportPageItem.total => '',
+    };
+    Widget action(String tooltip, IconData icon, VoidCallback? onPressed) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: _isBusy ? null : onPressed,
+          icon: Icon(icon, size: 22),
+        );
+
+    return TextFieldTapRegion(
+      child: _bar(
+        context,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: Row(
             children: <Widget>[
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _isBusy
-                      ? null
-                      : () => _runGuarded(
-                            () => widget.onPreviewPdf(_document),
-                          ),
-                  icon: const Icon(Icons.visibility_outlined, size: 18),
-                  label: const Text(
-                    'Preview',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
-                  ),
+              if (index >= 0) ...<Widget>[
+                action(
+                  'Add $noun below',
+                  Icons.add_rounded,
+                  () => _addItem(focus.item, afterId: focus.itemId),
                 ),
+                action(
+                  'Move $noun up',
+                  Icons.arrow_upward_rounded,
+                  index == 0 ? null : () => _moveOrDelete(focus, moveBy: -1),
+                ),
+                action(
+                  'Move $noun down',
+                  Icons.arrow_downward_rounded,
+                  index == count - 1
+                      ? null
+                      : () => _moveOrDelete(focus, moveBy: 1),
+                ),
+                action(
+                  'Delete $noun',
+                  Icons.delete_outline_rounded,
+                  () => _moveOrDelete(focus),
+                ),
+              ],
+              Expanded(
+                child: focus.item == ExportPageItem.total &&
+                        !_sheet.autoCalculateTotalHours
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () {
+                            FocusScope.of(context).unfocus();
+                            _editSheet(
+                              _sheet.copyWith(autoCalculateTotalHours: true),
+                            );
+                          },
+                          child: const Text(
+                            'Add up the hours for me',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _isBusy
-                      ? null
-                      : () => _runGuarded(
-                            () => widget.onSharePdf(_document),
-                          ),
-                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                  label: const Text(
-                    'PDF',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _isBusy
-                      ? null
-                      : () => _runGuarded(
-                            () => widget.onShareDocx(_document),
-                          ),
-                  icon: const Icon(Icons.description_outlined, size: 18),
-                  label: const Text(
-                    'Word',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.primaryText,
-                    foregroundColor: p.background,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
-                  ),
-                ),
+              TextButton(
+                onPressed: () => FocusScope.of(context).unfocus(),
+                child: const Text('Done'),
               ),
             ],
           ),
@@ -793,786 +709,154 @@ class _ExportEditorScreenState extends State<ExportEditorScreen>
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Header tab
-  // ---------------------------------------------------------------------------
-
-  Widget _buildHeaderTab(BuildContext context) {
+  Widget _buildExportBar(BuildContext context) {
     final p = context.palette;
-    final sheet = _activeSheet;
-    final style = _document.style;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: <Widget>[
-        MinimalCard(
-          padding: const EdgeInsets.all(18),
-          borderRadius: 22,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const MinimalCardLabel('Document Title'),
-              const SizedBox(height: 12),
-              _buildTextField(
-                context: context,
-                key: _fieldKey(sheet, 'document_title'),
-                initialValue: sheet.documentTitle,
-                label: 'Document Title',
-                multiline: true,
-                minLines: 2,
-                maxLines: 4,
-                onChanged: (value) => _updateActiveSheet(
-                  (current) => current.copyWith(documentTitle: value),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildTextField(
-                context: context,
-                key: _fieldKey(sheet, 'sheet_tab_label'),
-                initialValue: sheet.sheetTabLabel,
-                label: 'Sheet Tab Label',
-                onChanged: (value) => _updateActiveSheet(
-                  (current) => current.copyWith(sheetTabLabel: value),
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (style.headerStyle != ExportHeaderStyle.none) ...<Widget>[
-          const SizedBox(height: 14),
-          MinimalCard(
-            padding: const EdgeInsets.all(18),
-            borderRadius: 22,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                const MinimalCardLabel('School Header'),
-                const SizedBox(height: 12),
-                _buildTextField(
-                  context: context,
-                  key: _fieldKey(sheet, 'institution_name'),
-                  initialValue: sheet.institutionName,
-                  label: 'Institution',
-                  onChanged: (value) => _updateActiveSheet(
-                    (current) => current.copyWith(institutionName: value),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _buildTextField(
-                  context: context,
-                  key: _fieldKey(sheet, 'institution_address'),
-                  initialValue: sheet.institutionAddress,
-                  label: 'Address',
-                  onChanged: (value) => _updateActiveSheet(
-                    (current) => current.copyWith(institutionAddress: value),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _buildTextField(
-                  context: context,
-                  key: _fieldKey(sheet, 'college_name'),
-                  initialValue: sheet.collegeName,
-                  label: 'College',
-                  onChanged: (value) => _updateActiveSheet(
-                    (current) => current.copyWith(collegeName: value),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (style.showTraineeNameBlock) ...<Widget>[
-          const SizedBox(height: 14),
-          MinimalCard(
-            padding: const EdgeInsets.all(18),
-            borderRadius: 22,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                const MinimalCardLabel('Trainee Name'),
-                const SizedBox(height: 12),
-                _buildTextField(
-                  context: context,
-                  key: _fieldKey(sheet, 'trainee_section_label'),
-                  initialValue: sheet.traineeSectionLabel,
-                  label: 'Section Label',
-                  onChanged: (value) => _updateActiveSheet(
-                    (current) => current.copyWith(traineeSectionLabel: value),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                if (style.singleLineTraineeName)
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'single_line_name'),
-                    initialValue: sheet.singleLineNameValue,
-                    label: 'Single-Line Value',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) =>
-                          current.copyWith(singleLineNameValue: value),
-                    ),
-                  )
-                else ...<Widget>[
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'family_name'),
-                    initialValue: sheet.familyName,
-                    label: 'Family Name',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) => current.copyWith(familyName: value),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'family_sub_label'),
-                    initialValue: sheet.familySubLabel,
-                    label: 'Family Sub-Label',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) => current.copyWith(familySubLabel: value),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'given_name'),
-                    initialValue: sheet.givenName,
-                    label: 'Given Name',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) => current.copyWith(givenName: value),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'given_sub_label'),
-                    initialValue: sheet.givenSubLabel,
-                    label: 'Given Sub-Label',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) => current.copyWith(givenSubLabel: value),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'middle_name'),
-                    initialValue: sheet.middleName,
-                    label: 'Middle Name',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) => current.copyWith(middleName: value),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'middle_sub_label'),
-                    initialValue: sheet.middleSubLabel,
-                    label: 'Middle Sub-Label',
-                    onChanged: (value) => _updateActiveSheet(
-                      (current) => current.copyWith(middleSubLabel: value),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Row(
+    const padding = EdgeInsets.symmetric(horizontal: 8, vertical: 12);
+    VoidCallback? run(Future<void> Function(ExportDocument doc) action) =>
+        _isBusy ? null : () => _runGuarded(() => action(_document));
+
+    Widget label(String text) =>
+        FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
+    return _bar(
+      context,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Row(
           children: <Widget>[
-            const Expanded(child: MinimalCardLabel('Metadata Fields')),
-            Text(
-              '${sheet.metadataFields.length} ${sheet.metadataFields.length == 1 ? "field" : "fields"}',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: p.textTertiary,
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: run(widget.onPreviewPdf),
+                icon: const Icon(Icons.visibility_outlined, size: 18),
+                label: label('Preview'),
+                style: OutlinedButton.styleFrom(padding: padding),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: run(widget.onSharePdf),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                label: label('PDF'),
+                style: FilledButton.styleFrom(padding: padding),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: run(widget.onShareDocx),
+                icon: const Icon(Icons.description_outlined, size: 18),
+                label: label('Word'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: p.primaryText,
+                  foregroundColor: p.background,
+                  padding: padding,
+                ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        for (var index = 0;
-            index < sheet.metadataFields.length;
-            index += 1) ...<Widget>[
-          _buildMetadataCard(
-            context,
-            sheet,
-            sheet.metadataFields[index],
-            index,
-          ),
-          const SizedBox(height: 10),
-        ],
-        _buildActionButton(
-          context: context,
-          key: ValueKey<String>('add_metadata_field_${sheet.id}'),
-          label: 'Add Field',
-          icon: Icons.add_rounded,
-          onPressed: _isBusy ? null : _addMetadataField,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMetadataCard(
-    BuildContext context,
-    ExportSheet sheet,
-    ExportMetadataField field,
-    int index,
-  ) {
-    final p = context.palette;
-    final isFirst = index == 0;
-    final isLast = index == sheet.metadataFields.length - 1;
-    final togglePrefix = 'metadata_${field.id}';
-    return MinimalCard(
-      key: ValueKey<String>('metadata_card_${sheet.id}_${field.id}'),
-      padding: const EdgeInsets.all(16),
-      borderRadius: 20,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Field ${index + 1}',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: p.primaryText,
-                  ),
-                ),
-              ),
-              _buildCardIconButton(
-                context: context,
-                tooltip: 'Move field up',
-                icon: Icons.arrow_upward_rounded,
-                onPressed: isFirst || _isBusy
-                    ? null
-                    : () => _moveMetadataField(index, -1),
-              ),
-              _buildCardIconButton(
-                context: context,
-                tooltip: 'Move field down',
-                icon: Icons.arrow_downward_rounded,
-                onPressed: isLast || _isBusy
-                    ? null
-                    : () => _moveMetadataField(index, 1),
-              ),
-              _buildCardIconButton(
-                context: context,
-                tooltip: 'Delete field',
-                icon: Icons.delete_outline_rounded,
-                onPressed:
-                    _isBusy ? null : () => _deleteMetadataField(index),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _buildTextField(
-            context: context,
-            key: _fieldKey(sheet, 'metadata_${field.id}_label'),
-            initialValue: field.label,
-            label: 'Label',
-            onChanged: (value) => _updateMetadataField(
-              field.id,
-              (current) => current.copyWith(label: value),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildTextField(
-            context: context,
-            key: _fieldKey(sheet, 'metadata_${field.id}_value'),
-            initialValue: field.value,
-            label: 'Value',
-            onChanged: (value) => _updateMetadataField(
-              field.id,
-              (current) => current.copyWith(value: value),
-            ),
-          ),
-          const SizedBox(height: 8),
-          _buildToggleRow(
-            context: context,
-            label: 'Range',
-            value: field.isRange,
-            toggleKey: ValueKey<String>('${togglePrefix}_range_toggle'),
-            onChanged: (value) => _updateMetadataField(
-              field.id,
-              (current) => current.copyWith(isRange: value),
-            ),
-          ),
-          if (field.isRange) ...<Widget>[
-            const SizedBox(height: 6),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'metadata_${field.id}_connector'),
-                    initialValue: field.rangeConnector,
-                    label: 'Connector',
-                    onChanged: (value) => _updateMetadataField(
-                      field.id,
-                      (current) => current.copyWith(rangeConnector: value),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildTextField(
-                    context: context,
-                    key: _fieldKey(sheet, 'metadata_${field.id}_end_value'),
-                    initialValue: field.endValue,
-                    label: 'End Value',
-                    onChanged: (value) => _updateMetadataField(
-                      field.id,
-                      (current) => current.copyWith(endValue: value),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 4),
-          _buildToggleRow(
-            context: context,
-            label: 'Short Box',
-            value: field.isShortBox,
-            toggleKey: ValueKey<String>('${togglePrefix}_short_box_toggle'),
-            onChanged: (value) => _updateMetadataField(
-              field.id,
-              (current) => current.copyWith(isShortBox: value),
-            ),
-          ),
-        ],
       ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Table tab
-  // ---------------------------------------------------------------------------
-
-  Widget _buildTableTab(BuildContext context) {
-    return ExportTableSection(
-      kind: _document.kind,
-      sheet: _activeSheet,
-      onChanged: _updateSheet,
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Signatures tab
-  // ---------------------------------------------------------------------------
-
-  Widget _buildSignaturesTab(BuildContext context) {
-    final p = context.palette;
-    final sheet = _activeSheet;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Expanded(child: MinimalCardLabel('Signatories')),
-            Text(
-              '${sheet.signatories.length} ${sheet.signatories.length == 1 ? "signatory" : "signatories"}',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: p.textTertiary,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        for (var index = 0;
-            index < sheet.signatories.length;
-            index += 1) ...<Widget>[
-          _buildSignatoryCard(
-            context,
-            sheet,
-            sheet.signatories[index],
-            index,
-          ),
-          const SizedBox(height: 10),
-        ],
-        _buildActionButton(
-          context: context,
-          key: ValueKey<String>('add_signatory_${sheet.id}'),
-          label: 'Add Signatory',
-          icon: Icons.add_rounded,
-          onPressed: _isBusy ? null : _addSignatory,
-        ),
-        const SizedBox(height: 14),
-        MinimalCard(
-          padding: const EdgeInsets.all(16),
-          borderRadius: 20,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const MinimalCardLabel('Quick Presets'),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  _buildPresetChip(
-                    context,
-                    label: 'Prepared by (Trainee)',
-                    onPressed: _isBusy
-                        ? null
-                        : () => _addSignatoryPreset(
-                              heading: 'Prepared by:',
-                              roleLabel: 'Student Trainee',
-                              useTraineeName: true,
-                            ),
-                  ),
-                  _buildPresetChip(
-                    context,
-                    label: 'Noted by (Dean)',
-                    onPressed: _isBusy
-                        ? null
-                        : () => _addSignatoryPreset(
-                              heading: 'Noted by:',
-                              roleLabel: 'Dean',
-                              useTraineeName: false,
-                            ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        MinimalCard(
-          padding: const EdgeInsets.all(16),
-          borderRadius: 20,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const MinimalCardLabel('Footer Note'),
-              const SizedBox(height: 10),
-              _buildTextField(
-                context: context,
-                key: _fieldKey(sheet, 'footer_note'),
-                initialValue: sheet.footerNote,
-                label: 'Footer Note',
-                multiline: true,
-                minLines: 2,
-                maxLines: 4,
-                onChanged: (value) => _updateActiveSheet(
-                  (current) => current.copyWith(footerNote: value),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPresetChip(
-    BuildContext context, {
-    required String label,
-    required VoidCallback? onPressed,
-  }) {
-    final p = context.palette;
-    return ActionChip(
-      label: Text(
-        label,
-        style: TextStyle(
-          fontFamily: 'PlusJakartaSans',
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: onPressed == null ? p.textTertiary : p.accentDark,
-        ),
-      ),
-      onPressed: onPressed,
-      backgroundColor: p.surfaceSecondary,
-      disabledColor: p.surfaceSecondary,
-      side: BorderSide(color: p.border),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-    );
-  }
-
-  Widget _buildSignatoryCard(
-    BuildContext context,
-    ExportSheet sheet,
-    ExportSignatory signatory,
-    int index,
-  ) {
-    final p = context.palette;
-    final isFirst = index == 0;
-    final isLast = index == sheet.signatories.length - 1;
-    return MinimalCard(
-      key: ValueKey<String>(
-        'signatory_card_${sheet.id}_${signatory.id}',
-      ),
-      padding: const EdgeInsets.all(16),
-      borderRadius: 20,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Signatory ${index + 1}',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: p.primaryText,
-                  ),
-                ),
-              ),
-              _buildCardIconButton(
-                context: context,
-                tooltip: 'Move signatory up',
-                icon: Icons.arrow_upward_rounded,
-                onPressed: isFirst || _isBusy
-                    ? null
-                    : () => _moveSignatory(index, -1),
-              ),
-              _buildCardIconButton(
-                context: context,
-                tooltip: 'Move signatory down',
-                icon: Icons.arrow_downward_rounded,
-                onPressed: isLast || _isBusy
-                    ? null
-                    : () => _moveSignatory(index, 1),
-              ),
-              _buildCardIconButton(
-                context: context,
-                tooltip: 'Delete signatory',
-                icon: Icons.delete_outline_rounded,
-                onPressed:
-                    _isBusy ? null : () => _deleteSignatory(index),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _buildTextField(
-            context: context,
-            key: _fieldKey(sheet, 'signatory_${signatory.id}_heading'),
-            initialValue: signatory.heading,
-            label: 'Heading',
-            onChanged: (value) => _updateSignatory(
-              signatory.id,
-              (current) => current.copyWith(heading: value),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildTextField(
-            context: context,
-            key: _fieldKey(sheet, 'signatory_${signatory.id}_name'),
-            initialValue: signatory.name,
-            label: 'Printed Name',
-            onChanged: (value) => _updateSignatory(
-              signatory.id,
-              (current) => current.copyWith(name: value),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildTextField(
-            context: context,
-            key: _fieldKey(sheet, 'signatory_${signatory.id}_role'),
-            initialValue: signatory.roleLabel,
-            label: 'Role Label',
-            onChanged: (value) => _updateSignatory(
-              signatory.id,
-              (current) => current.copyWith(roleLabel: value),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildTextField(
-            context: context,
-            key: _fieldKey(sheet, 'signatory_${signatory.id}_sub_label'),
-            initialValue: signatory.subLabel,
-            label: 'Sub-Label',
-            onChanged: (value) => _updateSignatory(
-              signatory.id,
-              (current) => current.copyWith(subLabel: value),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Layout tab
-  // ---------------------------------------------------------------------------
-
-  Widget _buildLayoutTab(BuildContext context) {
-    return ExportStyleSection(
-      kind: _document.kind,
-      style: _document.style,
-      hasCustomTemplate: widget.hasCustomTemplate,
-      onChanged: (style) {
-        if (_isBusy) return;
-        setState(() {
-          _document = _document.copyWith(style: style);
-          _dirty = true;
-        });
-      },
-      onSaveAsTemplate: _handleSaveTemplate,
-      onResetStyle: _handleResetStyle,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final sheet = _activeSheet;
-    final showMultiSheet =
-        widget.allowMultiSheet || _document.sheets.length > 1;
-
-    return Scaffold(
-      backgroundColor: p.background,
-      appBar: AppBar(
-        toolbarHeight: 68,
-        titleSpacing: 16,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              'Customize Export',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-                color: p.primaryText,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Flexible(
-                  child: Text(
-                    sheet.sheetTabLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: p.textSecondary,
-                    ),
-                  ),
+    final focus = _focus;
+    return PopScope<void>(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
+        backgroundColor: p.surfaceSecondary,
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                'Customize Export',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                  color: p.primaryText,
                 ),
-                if (_dirty)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Container(
-                      key: const ValueKey<String>('export_editor_dirty_dot'),
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-              ],
+              ),
+              Text(
+                'Tap any text to change it',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: p.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            IconButton(
+              tooltip: 'Undo',
+              onPressed: _undo.isEmpty || _isBusy ? null : _handleUndo,
+              icon: const Icon(Icons.undo_rounded, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Page setup',
+              onPressed: _isBusy ? null : _openPageSetup,
+              icon: const Icon(Icons.settings_outlined, size: 21),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 2, right: 10),
+              child: FilledButton(
+                onPressed: _isBusy ? null : _handleSave,
+                style: FilledButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  minimumSize: const Size(0, 36),
+                ),
+                child: const Text('Save'),
+              ),
             ),
           ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: _isBusy ? null : _handleReset,
-            style: TextButton.styleFrom(
-              foregroundColor: p.textSecondary,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              textStyle: const TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            child: const Text('Reset'),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilledButton(
-              onPressed: _isBusy ? null : _handleSave,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
+        body: Column(
+          children: <Widget>[
+            if (widget.allowMultiSheet || _document.sheets.length > 1)
+              _buildSheetBar(context),
+            Expanded(
+              child: ExportPageEditor(
+                key: ValueKey<String>('page:${_sheet.id}'),
+                kind: _document.kind,
+                style: _document.style,
+                sheet: _sheet,
+                revision: _revision,
+                pendingFocusBoxId: _pendingFocusBoxId,
+                onChanged: _handleTyping,
+                onFocusChanged: _handleFocus,
+                onHeaderStyleChanged: (headerStyle) => _handleStyle(
+                  _document.style.copyWith(headerStyle: headerStyle),
                 ),
-                minimumSize: const Size(0, 36),
-                textStyle: const TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              child: const Text('Save'),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: <Widget>[
-          _buildInfoBanner(context),
-          if (showMultiSheet) _buildMultiSheetBar(context),
-          Container(
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: p.border),
+                onAddField: () => _addItem(ExportPageItem.field),
+                onAddRow: () => _addItem(ExportPageItem.row),
+                onAddSignatory: () => _addItem(ExportPageItem.signatory),
               ),
             ),
-            child: TabBar(
-              controller: _tabController,
-              labelColor: p.accentDark,
-              unselectedLabelColor: p.textSecondary,
-              indicatorColor: p.accent,
-              indicatorSize: TabBarIndicatorSize.tab,
-              dividerColor: Colors.transparent,
-              labelStyle: const TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-              unselectedLabelStyle: const TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-              tabs: const <Widget>[
-                Tab(text: 'Header'),
-                Tab(text: 'Table'),
-                Tab(text: 'Signatures'),
-                Tab(text: 'Layout'),
-              ],
-            ),
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: <Widget>[
-                _buildHeaderTab(context),
-                _buildTableTab(context),
-                _buildSignaturesTab(context),
-                _buildLayoutTab(context),
-              ],
-            ),
-          ),
-          _buildBottomBar(context),
-        ],
+            if (focus == null)
+              _buildExportBar(context)
+            else
+              _buildTypingBar(context, focus),
+          ],
+        ),
       ),
     );
   }
 }
+
+enum _LeaveChoice { save, discard }
